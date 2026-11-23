@@ -768,6 +768,7 @@ src_client_linux_linux_dumper_unittest_helper_LINK = $(CXXLD) \
 	$(src_client_linux_linux_dumper_unittest_helper_LDFLAGS) \
 	$(LDFLAGS) -o $@
 am_src_common_dumper_unittest_OBJECTS =  \
+	src/common/dumper_unittest-buffered_stream_unittest.$(OBJEXT) \
 	src/common/dumper_unittest-byte_cursor_unittest.$(OBJEXT) \
 	src/common/dumper_unittest-convert_UTF.$(OBJEXT) \
 	src/common/dumper_unittest-dwarf_cfi_to_module.$(OBJEXT) \
@@ -1473,6 +1474,7 @@ am__depfiles_remade = src/client/$(DEPDIR)/minidump_file_writer.Po \
 	src/client/linux/minidump_writer/$(DEPDIR)/pe_file.Po \
 	src/common/$(DEPDIR)/client_linux_linux_client_unittest_shlib-memory_allocator_unittest.Po \
 	src/common/$(DEPDIR)/convert_UTF.Po \
+	src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Po \
 	src/common/$(DEPDIR)/dumper_unittest-byte_cursor_unittest.Po \
 	src/common/$(DEPDIR)/dumper_unittest-convert_UTF.Po \
 	src/common/$(DEPDIR)/dumper_unittest-dwarf_cfi_to_module.Po \
@@ -2762,6 +2764,7 @@ src_tools_mac_dump_syms_dump_syms_mac_LDADD = \
 	$(RUSTC_DEMANGLE_LIBS)
 
 src_common_dumper_unittest_SOURCES = \
+	src/common/buffered_stream_unittest.cc \
 	src/common/byte_cursor_unittest.cc \
 	src/common/convert_UTF.cc \
 	src/common/dwarf_cfi_to_module.cc \
@@ -4443,6 +4446,9 @@ src/client/linux/minidump_writer/linux_dumper_unittest_helper-linux_dumper_unitt
 src/client/linux/linux_dumper_unittest_helper$(EXEEXT): $(src_client_linux_linux_dumper_unittest_helper_OBJECTS) $(src_client_linux_linux_dumper_unittest_helper_DEPENDENCIES) $(EXTRA_src_client_linux_linux_dumper_unittest_helper_DEPENDENCIES) src/client/linux/$(am__dirstamp)
 	@rm -f src/client/linux/linux_dumper_unittest_helper$(EXEEXT)
 	$(AM_V_CXXLD)$(src_client_linux_linux_dumper_unittest_helper_LINK) $(src_client_linux_linux_dumper_unittest_helper_OBJECTS) $(src_client_linux_linux_dumper_unittest_helper_LDADD) $(LIBS)
+src/common/dumper_unittest-buffered_stream_unittest.$(OBJEXT):  \
+	src/common/$(am__dirstamp) \
+	src/common/$(DEPDIR)/$(am__dirstamp)
 src/common/dumper_unittest-byte_cursor_unittest.$(OBJEXT):  \
 	src/common/$(am__dirstamp) \
 	src/common/$(DEPDIR)/$(am__dirstamp)
@@ -5335,6 +5341,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@src/client/linux/minidump_writer/$(DEPDIR)/pe_file.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/common/$(DEPDIR)/client_linux_linux_client_unittest_shlib-memory_allocator_unittest.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/common/$(DEPDIR)/convert_UTF.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/common/$(DEPDIR)/dumper_unittest-byte_cursor_unittest.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/common/$(DEPDIR)/dumper_unittest-convert_UTF.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/common/$(DEPDIR)/dumper_unittest-dwarf_cfi_to_module.Po@am__quote@ # am--include-marker
@@ -6171,6 +6178,20 @@ src/client/linux/minidump_writer/linux_dumper_unittest_helper-linux_dumper_unitt
 @AMDEP_TRUE@@am__fastdepCXX_FALSE@	$(AM_V_CXX)source='src/client/linux/minidump_writer/linux_dumper_unittest_helper.cc' object='src/client/linux/minidump_writer/linux_dumper_unittest_helper-linux_dumper_unittest_helper.obj' libtool=no @AMDEPBACKSLASH@
 @AMDEP_TRUE@@am__fastdepCXX_FALSE@	DEPDIR=$(DEPDIR) $(CXXDEPMODE) $(depcomp) @AMDEPBACKSLASH@
 @am__fastdepCXX_FALSE@	$(AM_V_CXX@am__nodep@)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(AM_CPPFLAGS) $(CPPFLAGS) $(src_client_linux_linux_dumper_unittest_helper_CXXFLAGS) $(CXXFLAGS) -c -o src/client/linux/minidump_writer/linux_dumper_unittest_helper-linux_dumper_unittest_helper.obj `if test -f 'src/client/linux/minidump_writer/linux_dumper_unittest_helper.cc'; then $(CYGPATH_W) 'src/client/linux/minidump_writer/linux_dumper_unittest_helper.cc'; else $(CYGPATH_W) '$(srcdir)/src/client/linux/minidump_writer/linux_dumper_unittest_helper.cc'; fi`
+
+src/common/dumper_unittest-buffered_stream_unittest.o: src/common/buffered_stream_unittest.cc
+@am__fastdepCXX_TRUE@	$(AM_V_CXX)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(src_common_dumper_unittest_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -MT src/common/dumper_unittest-buffered_stream_unittest.o -MD -MP -MF src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Tpo -c -o src/common/dumper_unittest-buffered_stream_unittest.o `test -f 'src/common/buffered_stream_unittest.cc' || echo '$(srcdir)/'`src/common/buffered_stream_unittest.cc
+@am__fastdepCXX_TRUE@	$(AM_V_at)$(am__mv) src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Tpo src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Po
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	$(AM_V_CXX)source='src/common/buffered_stream_unittest.cc' object='src/common/dumper_unittest-buffered_stream_unittest.o' libtool=no @AMDEPBACKSLASH@
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	DEPDIR=$(DEPDIR) $(CXXDEPMODE) $(depcomp) @AMDEPBACKSLASH@
+@am__fastdepCXX_FALSE@	$(AM_V_CXX@am__nodep@)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(src_common_dumper_unittest_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -c -o src/common/dumper_unittest-buffered_stream_unittest.o `test -f 'src/common/buffered_stream_unittest.cc' || echo '$(srcdir)/'`src/common/buffered_stream_unittest.cc
+
+src/common/dumper_unittest-buffered_stream_unittest.obj: src/common/buffered_stream_unittest.cc
+@am__fastdepCXX_TRUE@	$(AM_V_CXX)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(src_common_dumper_unittest_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -MT src/common/dumper_unittest-buffered_stream_unittest.obj -MD -MP -MF src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Tpo -c -o src/common/dumper_unittest-buffered_stream_unittest.obj `if test -f 'src/common/buffered_stream_unittest.cc'; then $(CYGPATH_W) 'src/common/buffered_stream_unittest.cc'; else $(CYGPATH_W) '$(srcdir)/src/common/buffered_stream_unittest.cc'; fi`
+@am__fastdepCXX_TRUE@	$(AM_V_at)$(am__mv) src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Tpo src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Po
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	$(AM_V_CXX)source='src/common/buffered_stream_unittest.cc' object='src/common/dumper_unittest-buffered_stream_unittest.obj' libtool=no @AMDEPBACKSLASH@
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	DEPDIR=$(DEPDIR) $(CXXDEPMODE) $(depcomp) @AMDEPBACKSLASH@
+@am__fastdepCXX_FALSE@	$(AM_V_CXX@am__nodep@)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(src_common_dumper_unittest_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -c -o src/common/dumper_unittest-buffered_stream_unittest.obj `if test -f 'src/common/buffered_stream_unittest.cc'; then $(CYGPATH_W) 'src/common/buffered_stream_unittest.cc'; else $(CYGPATH_W) '$(srcdir)/src/common/buffered_stream_unittest.cc'; fi`
 
 src/common/dumper_unittest-byte_cursor_unittest.o: src/common/byte_cursor_unittest.cc
 @am__fastdepCXX_TRUE@	$(AM_V_CXX)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(src_common_dumper_unittest_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -MT src/common/dumper_unittest-byte_cursor_unittest.o -MD -MP -MF src/common/$(DEPDIR)/dumper_unittest-byte_cursor_unittest.Tpo -c -o src/common/dumper_unittest-byte_cursor_unittest.o `test -f 'src/common/byte_cursor_unittest.cc' || echo '$(srcdir)/'`src/common/byte_cursor_unittest.cc
@@ -9617,6 +9638,7 @@ distclean: distclean-am
 	-rm -f src/client/linux/minidump_writer/$(DEPDIR)/pe_file.Po
 	-rm -f src/common/$(DEPDIR)/client_linux_linux_client_unittest_shlib-memory_allocator_unittest.Po
 	-rm -f src/common/$(DEPDIR)/convert_UTF.Po
+	-rm -f src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Po
 	-rm -f src/common/$(DEPDIR)/dumper_unittest-byte_cursor_unittest.Po
 	-rm -f src/common/$(DEPDIR)/dumper_unittest-convert_UTF.Po
 	-rm -f src/common/$(DEPDIR)/dumper_unittest-dwarf_cfi_to_module.Po
@@ -9977,6 +9999,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f src/client/linux/minidump_writer/$(DEPDIR)/pe_file.Po
 	-rm -f src/common/$(DEPDIR)/client_linux_linux_client_unittest_shlib-memory_allocator_unittest.Po
 	-rm -f src/common/$(DEPDIR)/convert_UTF.Po
+	-rm -f src/common/$(DEPDIR)/dumper_unittest-buffered_stream_unittest.Po
 	-rm -f src/common/$(DEPDIR)/dumper_unittest-byte_cursor_unittest.Po
 	-rm -f src/common/$(DEPDIR)/dumper_unittest-convert_UTF.Po
 	-rm -f src/common/$(DEPDIR)/dumper_unittest-dwarf_cfi_to_module.Po

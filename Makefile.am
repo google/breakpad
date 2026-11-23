@@ -765,6 +765,7 @@ src_tools_mac_dump_syms_dump_syms_mac_LDADD= \
 	$(RUSTC_DEMANGLE_LIBS)
 
 src_common_dumper_unittest_SOURCES = \
+	src/common/buffered_stream_unittest.cc \
 	src/common/byte_cursor_unittest.cc \
 	src/common/convert_UTF.cc \
 	src/common/dwarf_cfi_to_module.cc \

@@ -35,6 +35,7 @@
 #endif
 
 #include "common/module.h"
+#include "common/buffered_stream.h"
 #include "common/string_view.h"
 
 #include <assert.h>
@@ -52,6 +53,19 @@ namespace google_breakpad {
 using std::dec;
 using std::hex;
 using std::unique_ptr;
+
+namespace {
+
+bool WriteRuleMap(const Module::RuleMap& rule_map, BufferedStream& stream) {
+  for (auto it = rule_map.begin(); it != rule_map.end(); ++it) {
+    if (it != rule_map.begin())
+      stream << ' ';
+    stream << it->first << ": " << it->second;
+  }
+  return stream.good();
+}
+
+}  // namespace
 
 Module::Module(const std::string& name, const std::string& os,
                const std::string& architecture, const std::string& id,
@@ -318,16 +332,6 @@ bool Module::ReportError() {
   return false;
 }
 
-bool Module::WriteRuleMap(const RuleMap& rule_map, std::ostream& stream) {
-  for (RuleMap::const_iterator it = rule_map.begin();
-       it != rule_map.end(); ++it) {
-    if (it != rule_map.begin())
-      stream << ' ';
-    stream << it->first << ": " << it->second;
-  }
-  return stream.good();
-}
-
 bool Module::AddressIsInModule(Address address) const {
   if (address_ranges_.empty()) {
     return true;
@@ -341,7 +345,13 @@ bool Module::AddressIsInModule(Address address) const {
   return false;
 }
 
-bool Module::Write(std::ostream& stream, SymbolData symbol_data, bool preserve_load_address) {
+bool Module::Write(std::ostream& raw_stream,
+                   SymbolData symbol_data,
+                   bool preserve_load_address) {
+  if (!raw_stream.good())
+    return ReportError();
+  BufferedStream stream(raw_stream);
+
   stream << "MODULE " << os_ << " " << architecture_ << " "
          << id_ << " " << name_ << "\n";
   if (!stream.good())
@@ -466,7 +476,7 @@ bool Module::Write(std::ostream& stream, SymbolData symbol_data, bool preserve_l
     }
   }
 
-  return true;
+  return stream.Flush() || ReportError();
 }
 
 }  // namespace google_breakpad
