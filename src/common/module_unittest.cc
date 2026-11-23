@@ -577,6 +577,43 @@ TEST(Module, ConstructFunctionsWithSameAddressMultiple) {
       contents.c_str());
 }
 
+// When multiple functions exist at distinct addresses and duplicates are added
+// for one of them, only the colliding address should be marked with `m` and
+// retain the first function added even across repeated duplicates.
+TEST(Module, ConstructFunctionsWithMultipleAddressesAndDuplicates) {
+  stringstream s;
+  Module m(MODULE_NAME, MODULE_OS, MODULE_ARCH, MODULE_ID, "", true);
+
+  auto add_function = [&](StringView name, Module::Address address) {
+    auto function = std::make_unique<Module::Function>(name, address);
+    function->ranges.emplace_back(address, 0x10);
+    function->parameter_size = 0;
+    if (m.AddFunction(function.get())) {
+      function.release();
+      return true;
+    }
+    return false;
+  };
+
+  ASSERT_TRUE(add_function("func_a", 0x1000));
+  ASSERT_TRUE(add_function("func_b", 0x2000));
+  ASSERT_TRUE(add_function("func_c", 0x3000));
+
+  ASSERT_FALSE(add_function("alt_func_b_1", 0x2000));
+
+  // Adding another duplicate after freeing the previous rejected function
+  // ensures the original function remains tracked and marked as multiple.
+  ASSERT_FALSE(add_function("alt_func_b_2", 0x2000));
+
+  m.Write(s, ALL_SYMBOL_DATA);
+  EXPECT_EQ(
+      "MODULE " MODULE_OS " " MODULE_ARCH " " MODULE_ID " " MODULE_NAME "\n"
+      "FUNC 1000 10 0 func_a\n"
+      "FUNC m 2000 10 0 func_b\n"
+      "FUNC 3000 10 0 func_c\n",
+      s.str());
+}
+
 // Externs should be written out as PUBLIC records, sorted by
 // address.
 TEST(Module, ConstructExterns) {
