@@ -43,6 +43,7 @@
 
 #include <assert.h>
 #include <inttypes.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -51,8 +52,9 @@
 #include <numeric>
 #include <utility>
 
-#include "common/string_view.h"
 #include "common/dwarf_line_to_module.h"
+#include "common/string_view.h"
+#include "common/unordered.h"
 #include "google_breakpad/common/breakpad_types.h"
 
 namespace google_breakpad {
@@ -102,9 +104,185 @@ struct AbstractOrigin {
 
 typedef map<uint64_t, AbstractOrigin> AbstractOriginByOffset;
 
+namespace {
+
+constexpr StringView kNameOmitted("<name omitted>");
+
+// Resolves DWARF inline call-site targets to Module::InlineOrigin indices in a
+// single streaming pass over a file's .debug_info section.
+//
+// Per DWARF 5 Section 3.3.8 (Inline Subroutines), each
+// DW_TAG_inlined_subroutine points via DW_AT_abstract_origin to a
+// DW_TAG_subprogram DIE (typically an abstract instance) rather than repeating
+// the function's name. That subprogram may in turn omit its name and chain via
+// DW_AT_specification (DWARF 5 Section 2.13.2) or DW_AT_abstract_origin to
+// another subprogram DIE.
+//
+// Because DIEs can forward-reference offsets not yet parsed, an inlined call
+// site may need a Module::InlineOrigin index before its target subprogram (or
+// its chain) has been seen. To handle arbitrary DIE ordering:
+//  - `references_` forms an acyclic forest of subprogram ancestor edges;
+//    offsets absent from `references_` are current roots.
+//  - `origins_by_offset_` maps only current roots to Module::InlineOrigin
+//    indices. When a previously forward-referenced offset gains an edge, its
+//    entry is migrated (or reconciled) onto the new root.
+//  - Unknown names are passed as empty `StringView`s; entries allocated before
+//    a name is known store `kNameOmitted` and are patched in place once the
+//    name arrives.
+class InlineOriginMap {
+ public:
+  explicit InlineOriginMap(Module* module) : module_(module) {}
+
+  // Returns the Module::InlineOrigin index for the subprogram DIE at `offset`,
+  // creating one with `name` (or `kNameOmitted` if empty) if absent.
+  size_t GetOrCreateInlineOrigin(uint64_t offset, StringView name) {
+    return GetOrCreateAtRoot(ResolveRoot(offset), name);
+  }
+
+  // Records a DW_TAG_subprogram DIE at `offset`, linking it to
+  // `specification_offset` (its DW_AT_specification or DW_AT_abstract_origin,
+  // or 0 if none) and propagating `name` if known.
+  void AddSubprogram(uint64_t offset,
+                     uint64_t specification_offset,
+                     StringView name) {
+    uint64_t root = LinkToParent(offset, specification_offset);
+    // Skip empty names: subprograms without a resolved name have nothing to
+    // patch and should not allocate unused `kNameOmitted` entries.
+    if (!name.empty())
+      GetOrCreateAtRoot(root, name);
+  }
+
+ private:
+  // Links `offset` toward `specification_offset`'s root (if valid and
+  // non-cyclic), migrates any forward-referenced entry at `offset`, and returns
+  // the root offset for `offset`.
+  uint64_t LinkToParent(uint64_t offset, uint64_t specification_offset) {
+    if (specification_offset == 0)
+      return ResolveRoot(offset);
+
+    uint64_t new_root = ResolveRoot(specification_offset);
+    if (new_root == offset) {
+      // Malformed cycle: drop the closing edge so `references_` stays acyclic.
+      return offset;
+    }
+
+    auto [ref_it, inserted] = references_.try_emplace(offset, new_root);
+    if (!inserted) {
+      // Malformed duplicate DIE offset: preserve the original edge.
+      return ResolveRoot(ref_it->second);
+    }
+
+    MigrateOriginToRoot(offset, new_root);
+    return new_root;
+  }
+
+  // Moves an existing `origins_by_offset_` entry from `offset` (created by an
+  // earlier forward reference) onto `new_root`, reconciling names if both
+  // offsets already minted Module::InlineOrigin indices.
+  void MigrateOriginToRoot(uint64_t offset, uint64_t new_root) {
+    auto old_it = origins_by_offset_.find(offset);
+    if (old_it == origins_by_offset_.end())
+      return;
+
+    size_t old_index = old_it->second;
+    origins_by_offset_.erase(old_it);
+
+    auto [new_it, new_inserted] =
+        origins_by_offset_.try_emplace(new_root, old_index);
+    if (new_inserted)
+      return;
+
+    // Both `offset` and `new_root` already have entries referenced by existing
+    // Module::Inline nodes (which store immutable indices). Keep `new_index` at
+    // `new_root` and ensure both entries converge on the same name
+    // (Module::Write deduplicates identical names).
+    size_t new_index = new_it->second;
+    StringView new_name = module_->GetInlineOrigin(new_index).name;
+    StringView old_name = module_->GetInlineOrigin(old_index).name;
+    if (new_name != kNameOmitted) {
+      PatchNameIfOmitted(old_index, new_name);
+    } else if (old_name != kNameOmitted) {
+      PatchNameIfOmitted(new_index, old_name);
+    } else {
+      // Neither entry is named yet, and `old_index` is no longer reachable via
+      // `origins_by_offset_`. Attach it (and any transitive aliases) to
+      // `new_index` so they are all patched when `new_root`'s name arrives.
+      vector<size_t>& dest = unnamed_aliases_[new_index];
+      dest.push_back(old_index);
+      if (auto alias_it = unnamed_aliases_.find(old_index);
+          alias_it != unnamed_aliases_.end()) {
+        dest.insert(dest.end(), alias_it->second.begin(),
+                    alias_it->second.end());
+        unnamed_aliases_.erase(alias_it);
+      }
+    }
+  }
+
+  // Follows specification/abstract-origin edges to the root DIE offset.
+  uint64_t ResolveRoot(uint64_t offset) const {
+    if (references_.empty())
+      return offset;
+    while (true) {
+      auto it = references_.find(offset);
+      if (it == references_.end())
+        return offset;
+      offset = it->second;
+    }
+  }
+
+  void PatchNameIfOmitted(size_t index, StringView name) {
+    if (name.empty() || name == kNameOmitted)
+      return;
+    Module::InlineOrigin& origin = module_->GetInlineOrigin(index);
+    if (origin.name != kNameOmitted)
+      return;
+    origin.name = name;
+    if (unnamed_aliases_.empty())
+      return;
+    auto it = unnamed_aliases_.find(index);
+    if (it == unnamed_aliases_.end())
+      return;
+    for (size_t alias_index : it->second) {
+      Module::InlineOrigin& alias = module_->GetInlineOrigin(alias_index);
+      if (alias.name == kNameOmitted)
+        alias.name = name;
+    }
+    unnamed_aliases_.erase(it);
+  }
+
+  size_t GetOrCreateAtRoot(uint64_t root_offset, StringView name) {
+    auto [it, inserted] = origins_by_offset_.try_emplace(root_offset, 0);
+    if (!inserted) {
+      PatchNameIfOmitted(it->second, name);
+      return it->second;
+    }
+    size_t index = module_->AddInlineOrigin(name.empty() ? kNameOmitted : name);
+    it->second = index;
+    return index;
+  }
+
+  Module* module_;
+
+  // Maps each current root DIE offset to its Module::InlineOrigin index.
+  unordered_map<uint64_t, size_t> origins_by_offset_;
+
+  // Acyclic edges mapping a DW_TAG_subprogram DIE offset toward its
+  // DW_AT_specification or DW_AT_abstract_origin root. Absent keys are roots.
+  unordered_map<uint64_t, uint64_t> references_;
+
+  // Maps a surviving root's Module::InlineOrigin index to any displaced
+  // `kNameOmitted` Module::InlineOrigin indices waiting for that root to
+  // receive a real name in a later call to PatchNameIfOmitted().
+  unordered_map<size_t, vector<size_t>> unnamed_aliases_;
+};
+
+}  // namespace
+
 // Data global to the DWARF-bearing file that is private to the
 // DWARF-to-Module process.
 struct DwarfCUToModule::FilePrivate {
+  explicit FilePrivate(Module* module) : inline_origin_map(module) {}
+
   // A map from offsets of DIEs within the .debug_info section to
   // Specifications describing those DIEs. Specification references can
   // cross compilation unit boundaries.
@@ -115,6 +293,8 @@ struct DwarfCUToModule::FilePrivate {
   // Keep a list of forward references from DW_AT_abstract_origin and
   // DW_AT_specification attributes so names can be fixed up.
   std::map<uint64_t, Module::Function*> forward_ref_die_to_func;
+
+  InlineOriginMap inline_origin_map;
 };
 
 DwarfCUToModule::FileContext::FileContext(const std::string& filename,
@@ -123,7 +303,7 @@ DwarfCUToModule::FileContext::FileContext(const std::string& filename,
     : filename_(filename),
       module_(module),
       handle_inter_cu_refs_(handle_inter_cu_refs),
-      file_private_(new FilePrivate()) {}
+      file_private_(new FilePrivate(module)) {}
 
 DwarfCUToModule::FileContext::~FileContext() {
   for (std::vector<uint8_t *>::iterator i = uncompressed_sections_.begin();
@@ -675,13 +855,6 @@ DIEHandler* DwarfCUToModule::InlineHandler::FindChildHandler(
 bool DwarfCUToModule::InlineHandler::EndAttributes() {
   if (abstract_origin_)
     name_ = abstract_origin_->name;
-  if (name_.empty()) {
-    // We haven't seen the abstract origin yet, which might appears later and we
-    // will fix the name after calling
-    // InlineOriginMap::GetOrCreateInlineOrigin with right name.
-    name_ =
-        cu_context_->file_context->module_->AddStringToPool("<name omitted>");
-  }
   return true;
 }
 
@@ -725,16 +898,12 @@ void DwarfCUToModule::InlineHandler::Finish() {
   // Every DW_TAG_inlined_subroutine should have a DW_AT_abstract_origin.
   assert(specification_offset_ != 0);
 
-  Module::InlineOriginMap& inline_origin_map =
-      cu_context_->file_context->module_
-          ->inline_origin_maps[cu_context_->file_context->filename_];
-  inline_origin_map.SetReference(specification_offset_, specification_offset_);
-  Module::InlineOrigin* origin =
-      inline_origin_map.GetOrCreateInlineOrigin(specification_offset_, name_);
-  unique_ptr<Module::Inline> in(
-      new Module::Inline(origin, ranges, call_site_line_, call_site_file_id_,
-                         inline_nest_level_, std::move(child_inlines_)));
-  inlines_.push_back(std::move(in));
+  size_t origin_index =
+      cu_context_->file_context->file_private_->inline_origin_map
+          .GetOrCreateInlineOrigin(specification_offset_, name_);
+  inlines_.push_back(std::make_unique<Module::Inline>(
+      origin_index, ranges, call_site_line_, call_site_file_id_,
+      inline_nest_level_, std::move(child_inlines_)));
 }
 
 DIEHandler* DwarfCUToModule::LexicalBlockHandler::FindChildHandler(
@@ -942,8 +1111,6 @@ void DwarfCUToModule::FuncHandler::Finish() {
     }
   }
 
-  StringView name_omitted =
-      cu_context_->file_context->module_->AddStringToPool("<name omitted>");
   bool empty_range = IsEmptyRange(ranges);
   // Did we collect the information we need?  Not all DWARF function
   // entries are non-empty (for example, inlined functions that were never
@@ -953,7 +1120,7 @@ void DwarfCUToModule::FuncHandler::Finish() {
     low_pc_ = ranges.front().address;
     // Malformed DWARF may omit the name, but all Module::Functions must
     // have names.
-    StringView name = name_.empty() ? name_omitted : name_;
+    StringView name = name_.empty() ? kNameOmitted : name_;
     // Create a Module::Function based on the data we've gathered, and
     // add it to the functions_ list.
     std::unique_ptr<Module::Function> func(new Module::Function(name, low_pc_));
@@ -982,17 +1149,11 @@ void DwarfCUToModule::FuncHandler::Finish() {
     cu_context_->file_context->file_private_->origins.insert({offset_, origin});
   }
 
-  // Only keep track of DW_TAG_subprogram which have the attributes we are
-  // interested.
+  // Both concrete and inlinable subprograms may be targeted by a
+  // DW_TAG_inlined_subroutine's DW_AT_abstract_origin.
   if (handle_inline_ && (!empty_range || inline_)) {
-    StringView name = name_.empty() ? name_omitted : name_;
-    uint64_t offset =
-        specification_offset_ != 0 ? specification_offset_ : offset_;
-    Module::InlineOriginMap& inline_origin_map =
-        cu_context_->file_context->module_
-            ->inline_origin_maps[cu_context_->file_context->filename_];
-    inline_origin_map.SetReference(offset_, offset);
-    inline_origin_map.GetOrCreateInlineOrigin(offset_, name);
+    cu_context_->file_context->file_private_->inline_origin_map.AddSubprogram(
+        offset_, specification_offset_, name_);
   }
 }
 

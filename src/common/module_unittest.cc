@@ -817,3 +817,61 @@ TEST(Module, ConstructFunctionsAndThumbExternsWithSameAddress) {
                "PUBLIC cc00 0 arm_func\n",
                contents.c_str());
 }
+
+TEST(Module, InlineOriginsAndWrite) {
+  stringstream s;
+  Module m(MODULE_NAME, MODULE_OS, MODULE_ARCH, MODULE_ID);
+  Module::File* file = m.FindFile("foo.cc");
+
+  size_t outer_origin = m.AddInlineOrigin("outer_inline");
+  size_t inner_origin = m.AddInlineOrigin("inner_inline");
+  size_t dup_inner_origin = m.AddInlineOrigin("inner_inline");
+  size_t patched_origin = m.AddInlineOrigin("<name omitted>");
+
+  // Unreferenced origins should be omitted from symbol output.
+  m.AddInlineOrigin("unused_origin");
+
+  m.GetInlineOrigin(patched_origin).name = "aaa_patched";
+
+  auto add_inline = [](vector<std::unique_ptr<Module::Inline>>& dest,
+                       size_t origin, Module::Address addr,
+                       Module::Address size, int line, int nest_level,
+                       Module::File* call_file) {
+    auto in = std::make_unique<Module::Inline>(
+        origin, vector<Module::Range>{{addr, size}}, line, 0, nest_level,
+        vector<std::unique_ptr<Module::Inline>>{});
+    in->call_site_file = call_file;
+    dest.push_back(std::move(in));
+    return dest.back().get();
+  };
+
+  auto function = std::make_unique<Module::Function>("test_func", 0x1000);
+  function->ranges.push_back(Module::Range(0x1000, 0x100));
+  Module::Inline* outer =
+      add_inline(function->inlines, outer_origin, 0x1010, 0x40, 10, 0, file);
+  add_inline(outer->child_inlines, inner_origin, 0x1010, 0x10, 20, 1, file);
+  add_inline(outer->child_inlines, dup_inner_origin, 0x1020, 0x10, 25, 1, file);
+  add_inline(outer->child_inlines, patched_origin, 0x1030, 0x10, 30, 1,
+             nullptr);
+  ASSERT_TRUE(m.AddFunction(function.get()));
+  function.release();
+
+  ASSERT_TRUE(m.Write(s, ALL_SYMBOL_DATA));
+  EXPECT_EQ("MODULE " MODULE_OS " " MODULE_ARCH " " MODULE_ID " " MODULE_NAME
+            "\n"
+            "FILE 0 foo.cc\n"
+            "INLINE_ORIGIN 0 aaa_patched\n"
+            "INLINE_ORIGIN 1 inner_inline\n"
+            "INLINE_ORIGIN 2 outer_inline\n"
+            "FUNC 1000 100 0 test_func\n"
+            "INLINE 0 10 0 2 1010 40\n"
+            "INLINE 1 20 0 1 1010 10\n"
+            "INLINE 1 25 0 1 1020 10\n"
+            "INLINE 1 30 -1 0 1030 10\n",
+            s.str());
+
+  // Write() should be idempotent for inline origins.
+  stringstream second;
+  ASSERT_TRUE(m.Write(second, ALL_SYMBOL_DATA));
+  EXPECT_EQ(s.str(), second.str());
+}

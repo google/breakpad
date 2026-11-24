@@ -53,53 +53,6 @@ using std::dec;
 using std::hex;
 using std::unique_ptr;
 
-Module::InlineOrigin* Module::InlineOriginMap::GetOrCreateInlineOrigin(
-    uint64_t offset,
-    StringView name) {
-  uint64_t specification_offset = references_[offset];
-  // Find the root offset.
-  auto iter = references_.find(specification_offset);
-  while (iter != references_.end() &&
-         specification_offset != references_[specification_offset]) {
-    specification_offset = references_[specification_offset];
-    iter = references_.find(specification_offset);
-  }
-  if (inline_origins_.find(specification_offset) != inline_origins_.end()) {
-    if (inline_origins_[specification_offset]->name == "<name omitted>") {
-      inline_origins_[specification_offset]->name = name;
-    }
-    return inline_origins_[specification_offset];
-  }
-  inline_origins_[specification_offset] = new Module::InlineOrigin(name);
-  return inline_origins_[specification_offset];
-}
-
-void Module::InlineOriginMap::SetReference(uint64_t offset,
-                                           uint64_t specification_offset) {
-  // If we haven't seen this doesn't exist in reference map, always add it.
-  if (references_.find(offset) == references_.end()) {
-    references_[offset] = specification_offset;
-    return;
-  }
-  // If offset equals specification_offset and offset exists in
-  // references_, there is no need to update the references_ map.
-  // This early return is necessary because the call to erase in following if
-  // will remove the entry of specification_offset in inline_origins_. If
-  // specification_offset equals to references_[offset], it might be
-  // duplicate debug info.
-  if (offset == specification_offset ||
-      specification_offset == references_[offset])
-    return;
-
-  // Fix up mapping in inline_origins_.
-  auto remove = inline_origins_.find(references_[offset]);
-  if (remove != inline_origins_.end()) {
-    inline_origins_[specification_offset] = std::move(remove->second);
-    inline_origins_.erase(remove);
-  }
-  references_[offset] = specification_offset;
-}
-
 Module::Module(const std::string& name, const std::string& os,
                const std::string& architecture, const std::string& id,
                const std::string& code_id /* = "" */,
@@ -328,23 +281,35 @@ void Module::AssignSourceIds() {
   }
 }
 
-void Module::CreateInlineOrigins(
-    set<InlineOrigin*, InlineOriginCompare>& inline_origins) {
-  // Only add origins that have file and deduplicate origins with same name and
-  // file id by doing a DFS.
-  auto addInlineOrigins = [&](unique_ptr<Inline>& in) {
-    auto it = inline_origins.find(in->origin);
-    if (it == inline_origins.end())
-      inline_origins.insert(in->origin);
-    else
-      in->origin = *it;
+set<Module::InlineOrigin*, Module::InlineOriginCompare>
+Module::CreateInlineOrigins() {
+  for (InlineOrigin& origin : inline_origins_) {
+    origin.id = -1;
+  }
+  auto mark_origin = [&](unique_ptr<Inline>& in) {
+    inline_origins_[in->origin_index].id = 0;
   };
   for (Function* func : functions_)
-    Module::Inline::InlineDFS(func->inlines, addInlineOrigins);
+    Module::Inline::InlineDFS(func->inlines, mark_origin);
+
+  set<InlineOrigin*, InlineOriginCompare> inline_origins;
+  vector<std::pair<InlineOrigin*, InlineOrigin*>> duplicates;
+  for (InlineOrigin& origin : inline_origins_) {
+    if (origin.id != 0)
+      continue;
+    auto [it, inserted] = inline_origins.insert(&origin);
+    if (!inserted)
+      duplicates.emplace_back(&origin, *it);
+  }
+
   int next_id = 0;
   for (InlineOrigin* origin : inline_origins) {
     origin->id = next_id++;
   }
+  for (const auto& [duplicate, canonical] : duplicates) {
+    duplicate->id = canonical->id;
+  }
+  return inline_origins;
 }
 
 bool Module::ReportError() {
@@ -395,8 +360,8 @@ bool Module::Write(std::ostream& stream, SymbolData symbol_data, bool preserve_l
 
   if (symbol_data & SYMBOLS_AND_FILES) {
     // Get all referenced inline origins.
-    set<InlineOrigin*, InlineOriginCompare> inline_origins;
-    CreateInlineOrigins(inline_origins);
+    set<InlineOrigin*, InlineOriginCompare> inline_origins =
+        CreateInlineOrigins();
     AssignSourceIds();
 
     // Write out files.
@@ -435,7 +400,8 @@ bool Module::Write(std::ostream& stream, SymbolData symbol_data, bool preserve_l
         auto write_inline = [&](unique_ptr<Inline>& in) {
           stream << "INLINE ";
           stream << in->inline_nest_level << " " << in->call_site_line << " "
-                 << in->getCallSiteFileID() << " " << in->origin->id << hex;
+                 << in->getCallSiteFileID() << " "
+                 << inline_origins_[in->origin_index].id << hex;
           for (const Range& r : in->ranges)
             stream << " " << (r.address - load_offset) << " " << r.size;
           stream << dec << "\n";

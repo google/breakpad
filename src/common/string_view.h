@@ -33,8 +33,10 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <ostream>
+#include <string>
 
 namespace google_breakpad {
 
@@ -51,19 +53,20 @@ class StringView {
 
  public:
   // Construct an empty StringView.
-  StringView() = default;
+  constexpr StringView() = default;
 
   // Disallow construct StringView from nullptr.
   StringView(std::nullptr_t) = delete;
 
   // Construct a StringView from a cstring.
-  StringView(const char* str) : data_(str) {
+  constexpr StringView(const char* str) : data_(str) {
     assert(str);
-    length_ = strlen(str);
+    length_ = std::char_traits<char>::length(str);
   }
 
   // Construct a StringView from a cstring with fixed length.
-  StringView(const char* str, size_t length) : data_(str), length_(length) {
+  constexpr StringView(const char* str, size_t length)
+      : data_(str), length_(length) {
     assert(str);
   }
 
@@ -73,11 +76,11 @@ class StringView {
 
   std::string str() const { return std::string(data_, length_); }
 
-  const char* data() const { return data_; }
+  constexpr const char* data() const { return data_; }
 
-  bool empty() const { return length_ == 0; }
+  constexpr bool empty() const { return length_ == 0; }
 
-  size_t size() const { return length_; }
+  constexpr size_t size() const { return length_; }
 
   int compare(StringView rhs) const {
     size_t min_len = std::min(size(), rhs.size());

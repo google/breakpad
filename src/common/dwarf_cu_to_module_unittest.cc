@@ -36,6 +36,9 @@
 
 #include <stdint.h>
 
+#include <functional>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,8 +60,11 @@ using google_breakpad::Module;
 using ::testing::_;
 using ::testing::AtMost;
 using ::testing::DoAll;
+using ::testing::ElementsAre;
 using ::testing::Invoke;
+using ::testing::Pair;
 using ::testing::Return;
+using ::testing::StrictMock;
 using ::testing::Test;
 using ::testing::TestWithParam;
 using ::testing::Values;
@@ -1901,6 +1907,395 @@ TEST_F(Reporter, UncoveredLineEnabled) {
 
 TEST_F(Reporter, UnnamedFunction) {
   reporter.UnnamedFunction(0x90c0baff9dedb2d9ULL);
+}
+
+class InlineCU : public Test {
+ protected:
+  using Callback = std::function<void(DIEHandler*)>;
+
+  // Standalone inlinable function (e.g., `inline void bar() {}`):
+  // DW_TAG_subprogram with DW_AT_inline and DW_AT_name.
+  static void AbstractSubprogram(DIEHandler* parent,
+                                 uint64_t offset,
+                                 const std::string& name) {
+    EmitSubprogram(parent, offset, name, {0, 0}, DW_AT_specification, 0,
+                   nullptr);
+  }
+
+  // Out-of-line inlinable method completing a class declaration
+  // (e.g., `inline void Outer::foo() {}`): DW_TAG_subprogram with DW_AT_inline
+  // and DW_AT_specification pointing to the declaration DIE.
+  static void AbstractSpec(DIEHandler* parent, uint64_t offset, uint64_t spec) {
+    EmitSubprogram(parent, offset, "", {0, 0}, DW_AT_specification, spec,
+                   nullptr);
+  }
+
+  // Chained abstract subprogram (e.g., a cloned/nested abstract instance):
+  // DW_TAG_subprogram with DW_AT_inline and DW_AT_abstract_origin.
+  static void AbstractOrigin(DIEHandler* parent,
+                             uint64_t offset,
+                             uint64_t origin,
+                             const std::string& name = "") {
+    EmitSubprogram(parent, offset, name, {0, 0}, DW_AT_abstract_origin, origin,
+                   nullptr);
+  }
+
+  // Concrete out-of-line method definition with machine code
+  // (e.g., `void S::shared() {}`): DW_TAG_subprogram with PC ranges and
+  // DW_AT_specification pointing to the declaration DIE.
+  void ConcreteSpec(DIEHandler* parent, uint64_t offset, uint64_t spec) {
+    EmitSubprogram(parent, offset, "", AllocRange(), DW_AT_specification, spec,
+                   nullptr);
+  }
+
+  // Concrete standalone function with machine code (e.g., `void caller() {}`),
+  // containing child inlined call sites.
+  static void Subprogram(DIEHandler* parent,
+                         uint64_t offset,
+                         const std::string& name,
+                         Module::Range range,
+                         const Callback& children) {
+    EmitSubprogram(parent, offset, name, range, DW_AT_specification, 0,
+                   children);
+  }
+
+  void Subprogram(DIEHandler* parent,
+                  uint64_t offset,
+                  const std::string& name,
+                  const Callback& children) {
+    Subprogram(parent, offset, name, AllocRange(), children);
+  }
+
+  // Single inlined call site inside a function or enclosing inline
+  // (e.g., a call to `foo()` at `call_line` inlined into `caller`):
+  // DW_TAG_inlined_subroutine with DW_AT_abstract_origin and PC ranges.
+  static void Inlined(DIEHandler* parent,
+                      uint64_t abstract_origin,
+                      int call_line,
+                      Module::Range range = {0x1000, 0x10},
+                      const Callback& children = nullptr) {
+    EmitDIE(
+        parent, /*offset=*/0x1, DW_TAG_inlined_subroutine,
+        [&](DIEHandler* die) {
+          die->ProcessAttributeReference(DW_AT_abstract_origin, DW_FORM_ref4,
+                                         abstract_origin);
+          SetRange(die, range);
+          die->ProcessAttributeUnsigned(DW_AT_call_line, DW_FORM_data1,
+                                        call_line);
+          die->ProcessAttributeUnsigned(DW_AT_call_file, DW_FORM_data1, 0);
+        },
+        children);
+  }
+
+  // Non-defining member function declaration inside a class
+  // (e.g., `class Outer { void foo(); };`): DW_TAG_class_type containing a
+  // DW_TAG_subprogram with DW_AT_declaration.
+  static void ClassMethodDecl(DIEHandler* parent,
+                              const std::string& class_name,
+                              uint64_t method_offset,
+                              const std::string& method_name) {
+    EmitDIE(
+        parent, /*offset=*/0x1, DW_TAG_class_type,
+        [&](DIEHandler* die) {
+          die->ProcessAttributeString(DW_AT_name, DW_FORM_strp, class_name);
+        },
+        [&](DIEHandler* cls) {
+          EmitDIE(
+              cls, method_offset, DW_TAG_subprogram,
+              [&](DIEHandler* die) {
+                die->ProcessAttributeString(DW_AT_name, DW_FORM_strp,
+                                            method_name);
+                die->ProcessAttributeUnsigned(DW_AT_declaration, DW_FORM_flag,
+                                              1);
+              },
+              nullptr);
+        });
+  }
+
+  void RunCU(DwarfCUToModule::FileContext* fc,
+             const std::string& cu_name,
+             uint64_t cu_offset,
+             const Callback& populate) {
+    StrictMock<MockLineToModuleHandler> line_reader;
+    StrictMock<MockWarningReporter> reporter(cu_name, cu_offset);
+    EXPECT_CALL(reporter, SetCUName(cu_name)).Times(1);
+    EXPECT_CALL(reporter, UncoveredFunction(_)).Times(::testing::AnyNumber());
+    DwarfCUToModule cu(fc, &line_reader, nullptr, &reporter,
+                       /*handle_inline=*/true);
+    ASSERT_TRUE(cu.StartCompilationUnit(cu_offset, 8, 4, 0x100, 4));
+    ASSERT_TRUE(cu.StartRootDIE(cu_offset + 0x0b, DW_TAG_compile_unit));
+    cu.ProcessAttributeString(DW_AT_name, DW_FORM_strp, cu_name);
+    ASSERT_TRUE(cu.EndAttributes());
+    ASSERT_NO_FATAL_FAILURE(populate(&cu));
+    cu.Finish();
+  }
+
+  void RunCU(const Callback& populate) {
+    RunCU(&file_context_, "cu.cc", 0, populate);
+  }
+
+  vector<std::pair<std::string, int>> GetInlines(const std::string& func_name) {
+    vector<Module::Function*> functions;
+    module_.GetFunctions(&functions, functions.end());
+    for (Module::Function* func : functions) {
+      if (func->name != func_name)
+        continue;
+      vector<std::pair<std::string, int>> result;
+      Module::Inline::InlineDFS(
+          func->inlines, [&](std::unique_ptr<Module::Inline>& in) {
+            EXPECT_EQ(0, in->inline_nest_level) << "in " << func_name;
+            result.emplace_back(
+                module_.GetInlineOrigin(in->origin_index).name.str(),
+                in->call_site_line);
+          });
+      return result;
+    }
+    ADD_FAILURE() << "Missing function: " << func_name;
+    return {};
+  }
+
+  std::string WriteSymbolFile() {
+    std::ostringstream s;
+    EXPECT_TRUE(module_.Write(s, ALL_SYMBOL_DATA));
+    return s.str();
+  }
+
+  Module module_{"module-name", "module-os", "module-arch", "module-id"};
+  DwarfCUToModule::FileContext file_context_{"dwarf-filename", &module_, true};
+
+ private:
+  using enum DwarfTag;
+  using enum DwarfAttribute;
+  using enum DwarfForm;
+  using enum DwarfInline;
+
+  // Drives the DIEHandler lifecycle for a single DIE and its optional children.
+  static void EmitDIE(DIEHandler* parent,
+                      uint64_t offset,
+                      DwarfTag tag,
+                      const Callback& set_attrs,
+                      const Callback& children) {
+    std::unique_ptr<DIEHandler> die(parent->FindChildHandler(offset, tag));
+    ASSERT_TRUE(die);
+    set_attrs(die.get());
+    ASSERT_TRUE(die->EndAttributes());
+    if (children) {
+      ASSERT_NO_FATAL_FAILURE(children(die.get()));
+    }
+    die->Finish();
+  }
+
+  // Emits DW_AT_low_pc / DW_AT_high_pc for a concrete function or inline site.
+  static void SetRange(DIEHandler* die, Module::Range range) {
+    die->ProcessAttributeUnsigned(DW_AT_low_pc, DW_FORM_addr, range.address);
+    die->ProcessAttributeUnsigned(DW_AT_high_pc, DW_FORM_addr,
+                                  range.address + range.size);
+  }
+
+  // Shared builder for DW_TAG_subprogram DIEs (abstract DW_AT_inline when
+  // `range.size == 0`, concrete with PC ranges otherwise).
+  static void EmitSubprogram(DIEHandler* parent,
+                             uint64_t offset,
+                             const std::string& name,
+                             Module::Range range,
+                             DwarfAttribute ref_attr,
+                             uint64_t ref_offset,
+                             const Callback& children) {
+    EmitDIE(
+        parent, offset, DW_TAG_subprogram,
+        [&](DIEHandler* die) {
+          if (range.size == 0) {
+            die->ProcessAttributeUnsigned(DW_AT_inline, DW_FORM_data1,
+                                          DW_INL_inlined);
+          } else {
+            SetRange(die, range);
+          }
+          if (ref_offset != 0)
+            die->ProcessAttributeReference(ref_attr, DW_FORM_ref4, ref_offset);
+          if (!name.empty())
+            die->ProcessAttributeString(DW_AT_name, DW_FORM_strp, name);
+        },
+        children);
+  }
+
+  Module::Range AllocRange() {
+    Module::Range range(next_addr_, 0x20);
+    next_addr_ += 0x100;
+    return range;
+  }
+
+  Module::Address next_addr_ = 0x1000;
+};
+
+TEST_F(InlineCU, BasicAndNestedWithSpecification) {
+  ASSERT_NO_FATAL_FAILURE(RunCU([&](DIEHandler* cu) {
+    ClassMethodDecl(cu, "Outer", 0x10, "foo");
+    AbstractSpec(cu, 0x20, 0x10);
+    AbstractSubprogram(cu, 0x30, "bar");
+
+    Subprogram(cu, 0x100, "caller", {0x1000, 0x40}, [&](DIEHandler* fn) {
+      Inlined(fn, 0x20, /*call_line=*/10, {0x1010, 0x20},
+              [&](DIEHandler* outer) {
+                Inlined(outer, 0x30, /*call_line=*/20, {0x1018, 0x10});
+              });
+    });
+  }));
+
+  EXPECT_EQ(
+      "MODULE module-os module-arch module-id module-name\n"
+      "INLINE_ORIGIN 0 Outer::foo\n"
+      "INLINE_ORIGIN 1 bar\n"
+      "FUNC 1000 40 0 caller\n"
+      "INLINE 0 10 -1 0 1010 20\n"
+      "INLINE 1 20 -1 1 1018 10\n",
+      WriteSymbolFile());
+}
+
+TEST_F(InlineCU, ForwardReferencesAndChaining) {
+  ASSERT_NO_FATAL_FAILURE(RunCU([&](DIEHandler* cu) {
+    ClassMethodDecl(cu, "Cls", 0x10, "spec_inlined");
+    ClassMethodDecl(cu, "S", 0x14, "shared");
+    // Out-of-line concrete definition populates the specification root 0x14.
+    ConcreteSpec(cu, 0x20, 0x14);
+
+    // Emit call sites before their target subprograms are defined below.
+    Subprogram(cu, 0x30, "caller", [&](DIEHandler* fn) {
+      Inlined(fn, 0x50, 1);
+      Inlined(fn, 0x54, 2);
+      Inlined(fn, 0x40, 3);
+      Inlined(fn, 0x60, 4);
+    });
+
+    // Standalone forward-referenced target.
+    AbstractSubprogram(cu, 0x50, "standalone_inlined");
+    // Spec-backed target whose root (0x10) has no origin entry yet.
+    AbstractSpec(cu, 0x54, 0x10);
+    // Spec-backed target colliding with the named entry already at root 0x14.
+    AbstractSpec(cu, 0x40, 0x14);
+
+    // Chain built head-first (0x60 -> 0x70 -> 0x80) so 0x60's edge isn't
+    // compressed directly to 0x80.
+    AbstractOrigin(cu, 0x60, 0x70);
+    AbstractOrigin(cu, 0x70, 0x80);
+    AbstractSubprogram(cu, 0x80, "deep_chain");
+
+    // Subsequent lookup from 0x60 must follow both edges in ResolveRoot().
+    Subprogram(cu, 0x90, "caller2",
+               [&](DIEHandler* fn) { Inlined(fn, 0x60, 5); });
+  }));
+
+  EXPECT_THAT(
+      GetInlines("caller"),
+      ElementsAre(Pair("standalone_inlined", 1), Pair("Cls::spec_inlined", 2),
+                  Pair("S::shared", 3), Pair("deep_chain", 4)));
+  EXPECT_THAT(GetInlines("caller2"), ElementsAre(Pair("deep_chain", 5)));
+}
+
+TEST_F(InlineCU, OutOfOrderMigrationAndUnnamedAliases) {
+  ASSERT_NO_FATAL_FAILURE(RunCU([&](DIEHandler* cu) {
+    // Emit call sites before their target subprograms are defined below.
+    Subprogram(cu, 0x10, "caller", [&](DIEHandler* fn) {
+      Inlined(fn, 0x60, 1);
+      Inlined(fn, 0xa0, 2);
+      Inlined(fn, 0xb0, 3);
+      Inlined(fn, 0xc0, 4);
+      Inlined(fn, 0xe0, 5);
+    });
+
+    // Chain built tail-first (0x70 -> 0x80, then 0x60 -> 0x70): migrating 0x60
+    // must land on root 0x80 rather than intermediate node 0x70.
+    AbstractSpec(cu, 0x70, 0x80);
+    AbstractOrigin(cu, 0x60, 0x70);
+    AbstractSubprogram(cu, 0x80, "chained");
+
+    // 3-node transitive unnamed-alias splice: 0xa0 -> 0xb0 -> 0xc0.
+    AbstractOrigin(cu, 0xa0, 0xb0);
+    AbstractSpec(cu, 0xb0, 0xc0);
+    AbstractSubprogram(cu, 0xc0, "spliced");
+
+    // Named old root (0xd8) colliding into unnamed root (0xe0).
+    AbstractOrigin(cu, 0xd0, 0xd8, "from_old");
+    AbstractOrigin(cu, 0xd8, 0xe0);
+  }));
+
+  EXPECT_THAT(
+      GetInlines("caller"),
+      ElementsAre(Pair("chained", 1), Pair("spliced", 2), Pair("spliced", 3),
+                  Pair("spliced", 4), Pair("from_old", 5)));
+}
+
+TEST_F(InlineCU, MalformedCyclicReferenceTerminates) {
+  ASSERT_NO_FATAL_FAILURE(RunCU([&](DIEHandler* cu) {
+    // Cycle 0x20 -> 0x10 -> 0x20 where only 0x10 is named.
+    AbstractOrigin(cu, 0x20, 0x10);
+    AbstractOrigin(cu, 0x10, 0x20, "cycle_func");
+
+    Subprogram(cu, 0x40, "caller", [&](DIEHandler* fn) {
+      Inlined(fn, 0x10, 1);
+      Inlined(fn, 0x20, 2);
+    });
+  }));
+
+  EXPECT_THAT(GetInlines("caller"),
+              ElementsAre(Pair("cycle_func", 1), Pair("cycle_func", 2)));
+}
+
+TEST_F(InlineCU, SelfRecursiveInliningAndUnnamedOrigin) {
+  ASSERT_NO_FATAL_FAILURE(RunCU([&](DIEHandler* cu) {
+    Subprogram(cu, 0x10, "self_rec", [&](DIEHandler* fn) {
+      Inlined(fn, 0x10, 5);
+      Inlined(fn, 0x50, 6);
+    });
+    AbstractSubprogram(cu, 0x50, "");
+  }));
+
+  EXPECT_THAT(GetInlines("self_rec"),
+              ElementsAre(Pair("self_rec", 5), Pair("<name omitted>", 6)));
+}
+
+// Inlined call sites in one compilation unit can reference abstract
+// subprograms in another compilation unit within the same binary (e.g., under
+// LTO), both forward and backward, so InlineOriginMap state must persist across
+// compilation units sharing a FileContext.
+TEST_F(InlineCU, InterCUInlineReferences) {
+  ASSERT_NO_FATAL_FAILURE(
+      RunCU(&file_context_, "cu1.cc", 0, [&](DIEHandler* cu) {
+        AbstractSubprogram(cu, 0x20, "cu1_inline");
+        Subprogram(cu, 0x40, "cu1_caller",
+                   [&](DIEHandler* fn) { Inlined(fn, 0x120, 10); });
+      }));
+  ASSERT_NO_FATAL_FAILURE(
+      RunCU(&file_context_, "cu2.cc", 0x100, [&](DIEHandler* cu) {
+        AbstractSubprogram(cu, 0x120, "cu2_inline");
+        Subprogram(cu, 0x140, "cu2_caller",
+                   [&](DIEHandler* fn) { Inlined(fn, 0x20, 20); });
+      }));
+
+  EXPECT_THAT(GetInlines("cu1_caller"), ElementsAre(Pair("cu2_inline", 10)));
+  EXPECT_THAT(GetInlines("cu2_caller"), ElementsAre(Pair("cu1_inline", 20)));
+}
+
+TEST_F(InlineCU, SeparateFileContextsOverlappingOffsets) {
+  auto run_unit = [&](const std::string& file, const std::string& inline_name,
+                      const std::string& caller, int line) {
+    DwarfCUToModule::FileContext fc(file, &module_, true);
+    RunCU(&fc, file, 0, [&](DIEHandler* cu) {
+      // Both split-DWARF units define an abstract subprogram at offset 0x20.
+      AbstractSubprogram(cu, 0x20, inline_name);
+      Subprogram(cu, 0x40, caller,
+                 [&](DIEHandler* fn) { Inlined(fn, 0x20, line); });
+    });
+  };
+
+  // Each FileContext is destroyed before verifying module_, ensuring
+  // InlineOrigins live on Module rather than FileContext.
+  ASSERT_NO_FATAL_FAILURE(
+      run_unit("unit1.dwo", "dwo1_inline", "dwo1_caller", 10));
+  ASSERT_NO_FATAL_FAILURE(
+      run_unit("unit2.dwo", "dwo2_inline", "dwo2_caller", 20));
+
+  EXPECT_THAT(GetInlines("dwo1_caller"), ElementsAre(Pair("dwo1_inline", 10)));
+  EXPECT_THAT(GetInlines("dwo2_caller"), ElementsAre(Pair("dwo2_inline", 20)));
 }
 
 // Would be nice to also test:

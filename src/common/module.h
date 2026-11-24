@@ -37,6 +37,8 @@
 #ifndef COMMON_LINUX_MODULE_H__
 #define COMMON_LINUX_MODULE_H__
 
+#include <stddef.h>
+
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -150,13 +152,13 @@ class Module {
 
   // A inlined call site.
   struct Inline {
-    Inline(InlineOrigin* origin,
+    Inline(size_t origin_index,
            const vector<Range>& ranges,
            int call_site_line,
            int call_site_file_id,
            int inline_nest_level,
            vector<std::unique_ptr<Inline>> child_inlines)
-        : origin(origin),
+        : origin_index(origin_index),
           ranges(ranges),
           call_site_line(call_site_line),
           call_site_file_id(call_site_file_id),
@@ -164,7 +166,8 @@ class Module {
           inline_nest_level(inline_nest_level),
           child_inlines(std::move(child_inlines)) {}
 
-    InlineOrigin* origin;
+    // Index into Module::inline_origins_.
+    size_t origin_index;
 
     // The list of addresses and sizes.
     vector<Range> ranges;
@@ -195,36 +198,6 @@ class Module {
       }
     }
   };
-
-  typedef map<uint64_t, InlineOrigin*> InlineOriginByOffset;
-
-  class InlineOriginMap {
-   public:
-    // Add INLINE ORIGIN to the module. Return a pointer to origin .
-    InlineOrigin* GetOrCreateInlineOrigin(uint64_t offset, StringView name);
-
-    // offset is the offset of a DW_TAG_subprogram. specification_offset is the
-    // value of its DW_AT_specification or equals to offset if
-    // DW_AT_specification doesn't exist in that DIE.
-    void SetReference(uint64_t offset, uint64_t specification_offset);
-
-    ~InlineOriginMap() {
-      for (const auto& iter : inline_origins_) {
-        delete iter.second;
-      }
-    }
-
-   private:
-    // A map from a DW_TAG_subprogram's offset to the DW_TAG_subprogram.
-    InlineOriginByOffset inline_origins_;
-
-    // A map from a DW_TAG_subprogram's offset to the offset of its
-    // specification or abstract origin subprogram. The set of values in this
-    // map should always be the same set of keys in inline_origins_.
-    map<uint64_t, uint64_t> references_;
-  };
-
-  map<std::string, InlineOriginMap> inline_origin_maps;
 
   // A source line.
   struct Line {
@@ -402,10 +375,13 @@ class Module {
   // symbol file, at which point we omit any unused files.
   void AssignSourceIds();
 
-  // This function should be called before AssignSourceIds() to get the set of
-  // valid InlineOrigins*.
-  void CreateInlineOrigins(
-      set<InlineOrigin*, InlineOriginCompare>& inline_origins);
+  // Add an InlineOrigin with NAME to this module and return its index.
+  size_t AddInlineOrigin(StringView name) {
+    inline_origins_.emplace_back(name);
+    return inline_origins_.size() - 1;
+  }
+
+  InlineOrigin& GetInlineOrigin(size_t index) { return inline_origins_[index]; }
 
   // Call AssignSourceIds, and write this module to STREAM in the
   // breakpad symbol format. Return true if all goes well, or false if
@@ -448,6 +424,10 @@ class Module {
   // Returns true of the specified address resides with an specified address
   // range, or if no ranges have been specified.
   bool AddressIsInModule(Address address) const;
+
+  // Assigns sequential IDs to referenced InlineOrigins (sharing an ID across
+  // duplicate names) and returns the deduplicated set sorted by name.
+  set<InlineOrigin*, InlineOriginCompare> CreateInlineOrigins();
 
   // Module header entries.
   std::string name_, os_, architecture_, id_, code_id_;
@@ -496,6 +476,11 @@ class Module {
   ExternSet externs_;
 
   unordered_set<std::string> common_strings_;
+
+  // All InlineOrigin entries created for this module. Module::Inline
+  // references entries by index so the vector can grow freely without
+  // invalidating references.
+  vector<InlineOrigin> inline_origins_;
 
   // Whether symbols sharing an address should be collapsed into a single entry
   // and marked with an `m` in the output. See
