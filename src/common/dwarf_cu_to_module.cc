@@ -61,7 +61,6 @@
 namespace google_breakpad {
 
 using std::accumulate;
-using std::map;
 using std::pair;
 using std::sort;
 using std::vector;
@@ -103,7 +102,7 @@ struct AbstractOrigin {
   StringView name;
 };
 
-typedef map<uint64_t, AbstractOrigin> AbstractOriginByOffset;
+using AbstractOriginByOffset = unordered_map<uint64_t, AbstractOrigin>;
 
 namespace {
 
@@ -303,7 +302,7 @@ struct DwarfCUToModule::FilePrivate {
 
   // Keep a list of forward references from DW_AT_abstract_origin and
   // DW_AT_specification attributes so names can be fixed up.
-  std::map<uint64_t, Module::Function*> forward_ref_die_to_func;
+  unordered_map<uint64_t, Module::Function*> forward_ref_die_to_func;
 
   InlineOriginMap inline_origin_map;
 };

@@ -43,7 +43,6 @@
 #include <assert.h>
 #include <stdint.h>
 
-#include <list>
 #include <map>
 #include <string>
 #include <utility>
@@ -82,9 +81,9 @@ struct AttrForm {
   enum DwarfForm form_;
   uint64_t value_;
 };
-typedef std::list<AttrForm> AttributeList;
-typedef AttributeList::iterator AttributeIterator;
-typedef AttributeList::const_iterator ConstAttributeIterator;
+using AttributeList = std::vector<AttrForm>;
+using AttributeIterator = AttributeList::iterator ;
+using ConstAttributeIterator = AttributeList::const_iterator;
 
 struct LineInfoHeader {
   uint64_t total_length;

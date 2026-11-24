@@ -46,6 +46,7 @@
 
 #include "common/language.h"
 #include "common/module.h"
+#include "common/unordered.h"
 #include "common/dwarf/dwarf2diehandler.h"
 #include "common/dwarf/dwarf2reader.h"
 
@@ -359,7 +360,7 @@ class DwarfCUToModule: public RootDIEHandler {
   class NamedScopeHandler;
 
   // A map from section offsets to specifications.
-  typedef map<uint64_t, Specification> SpecificationByOffset;
+  using SpecificationByOffset = unordered_map<uint64_t, Specification>;
 
   // Set this compilation unit's source language to LANGUAGE.
   void SetLanguage(DwarfLanguage language);
