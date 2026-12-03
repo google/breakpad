@@ -42,6 +42,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -81,10 +82,7 @@ Module::Module(const std::string& name, const std::string& os,
       enable_multiple_field_(enable_multiple_field),
       prefer_extern_name_(prefer_extern_name) {}
 
-Module::~Module() {
-  for (FileByNameMap::iterator it = files_.begin(); it != files_.end(); ++it)
-    delete it->second;
-}
+Module::~Module() = default;
 
 void Module::SetLoadAddress(Address address) {
   load_address_ = address;
@@ -202,42 +200,35 @@ void Module::GetExterns(vector<Extern*>* vec,
   }
 }
 
-Module::File* Module::FindFile(const std::string& name) {
-  // A tricky bit here.  The key of each map entry needs to be a
-  // pointer to the entry's File's name string.  This means that we
-  // can't do the initial lookup with any operation that would create
-  // an empty entry for us if the name isn't found (like, say,
-  // operator[] or insert do), because such a created entry's key will
-  // be a pointer the string passed as our argument.  Since the key of
-  // a map's value type is const, we can't fix it up once we've
-  // created our file.  lower_bound does the lookup without doing an
-  // insertion, and returns a good hint iterator to pass to insert.
-  // Our "destiny" is where we belong, whether we're there or not now.
-  FileByNameMap::iterator destiny = files_.lower_bound(&name);
-  if (destiny == files_.end()
-      || *destiny->first != name) {  // Repeated string comparison, boo hoo.
-    File* file = new File(name);
-    file->source_id = -1;
-    destiny = files_.insert(destiny,
-                            FileByNameMap::value_type(&file->name, file));
-  }
-  return destiny->second;
+Module::File* Module::FindFile(std::string_view name) {
+  // A tricky bit here. The key of each map entry needs to be a
+  // std::string_view into the entry's File::name. This means we can't
+  // combine lookup and insertion with operator[], insert, or try_emplace
+  // using `name`, because the inserted key would point into the caller's
+  // string, and since map keys are const, it couldn't be fixed up after
+  // creating the File.
+  auto it = files_.find(name);
+  if (it != files_.end())
+    return it->second.get();
+  auto file = std::make_unique<File>(name);
+  file->source_id = -1;
+  File* file_ptr = file.get();
+  files_.emplace(file_ptr->name, std::move(file));
+  return file_ptr;
 }
 
-Module::File* Module::FindFile(const char* name) {
-  std::string name_string = name;
-  return FindFile(name_string);
+Module::File* Module::FindExistingFile(std::string_view name) const {
+  auto it = files_.find(name);
+  return (it == files_.end()) ? nullptr : it->second.get();
 }
 
-Module::File* Module::FindExistingFile(const std::string& name) {
-  FileByNameMap::iterator it = files_.find(&name);
-  return (it == files_.end()) ? nullptr : it->second;
-}
-
-void Module::GetFiles(vector<File*>* vec) {
-  vec->clear();
-  for (FileByNameMap::iterator it = files_.begin(); it != files_.end(); ++it)
-    vec->push_back(it->second);
+vector<Module::File*> Module::GetFiles() const {
+  vector<File*> files;
+  files.reserve(files_.size());
+  for (const auto& entry : files_)
+    files.push_back(entry.second.get());
+  std::ranges::sort(files, {}, &File::name);
+  return files;
 }
 
 void Module::GetStackFrameEntries(vector<StackFrameEntry*>* vec) const {
@@ -248,11 +239,10 @@ void Module::GetStackFrameEntries(vector<StackFrameEntry*>* vec) const {
   }
 }
 
-void Module::AssignSourceIds() {
+vector<Module::File*> Module::AssignSourceIdsImpl() {
   // First, give every source file an id of -1.
-  for (FileByNameMap::iterator file_it = files_.begin();
-       file_it != files_.end(); ++file_it) {
-    file_it->second->source_id = -1;
+  for (auto& entry : files_) {
+    entry.second->source_id = -1;
   }
 
   // Next, mark all files actually cited by our functions' line number
@@ -276,47 +266,62 @@ void Module::AssignSourceIds() {
     Inline::InlineDFS(func->inlines, markInlineFiles);
   }
 
-  // Finally, assign source ids to those files that have been marked.
-  // We could have just assigned source id numbers while traversing
-  // the line numbers, but doing it this way numbers the files in
-  // lexicographical order by name, which is neat.
-  int next_source_id = 0;
-  for (FileByNameMap::iterator file_it = files_.begin();
-       file_it != files_.end(); ++file_it) {
-    if (!file_it->second->source_id)
-      file_it->second->source_id = next_source_id++;
+  // Finally, assign source ids to those files that have been marked in
+  // lexicographical order by name.
+  vector<File*> used;
+  used.reserve(files_.size());
+  for (const auto& entry : files_) {
+    if (!entry.second->source_id)
+      used.push_back(entry.second.get());
   }
+  std::ranges::sort(used, {}, &File::name);
+  int next_source_id = 0;
+  for (File* file : used) {
+    file->source_id = next_source_id++;
+  }
+  return used;
 }
 
-set<Module::InlineOrigin*, Module::InlineOriginCompare>
-Module::CreateInlineOrigins() {
+void Module::AssignSourceIds() {
+  AssignSourceIdsImpl();
+}
+
+vector<Module::InlineOrigin*> Module::CreateInlineOrigins() {
+  vector<InlineOrigin*> unique_origins;
+  if (inline_origins_.empty())
+    return unique_origins;
+
   for (InlineOrigin& origin : inline_origins_) {
     origin.id = -1;
   }
-  auto mark_origin = [&](unique_ptr<Inline>& in) {
+  auto mark_origin = [this](unique_ptr<Inline>& in) {
     inline_origins_[in->origin_index].id = 0;
   };
   for (const std::unique_ptr<Function>& func : functions_)
     Module::Inline::InlineDFS(func->inlines, mark_origin);
 
-  set<InlineOrigin*, InlineOriginCompare> inline_origins;
+  unordered_map<std::string_view, InlineOrigin*> origins_by_name;
   vector<std::pair<InlineOrigin*, InlineOrigin*>> duplicates;
   for (InlineOrigin& origin : inline_origins_) {
     if (origin.id != 0)
       continue;
-    auto [it, inserted] = inline_origins.insert(&origin);
-    if (!inserted)
-      duplicates.emplace_back(&origin, *it);
+    auto [it, inserted] = origins_by_name.try_emplace(origin.name, &origin);
+    if (inserted) {
+      unique_origins.push_back(&origin);
+    } else {
+      duplicates.emplace_back(&origin, it->second);
+    }
   }
 
+  std::ranges::sort(unique_origins, {}, &InlineOrigin::name);
   int next_id = 0;
-  for (InlineOrigin* origin : inline_origins) {
+  for (InlineOrigin* origin : unique_origins) {
     origin->id = next_id++;
   }
   for (const auto& [duplicate, canonical] : duplicates) {
     duplicate->id = canonical->id;
   }
-  return inline_origins;
+  return unique_origins;
 }
 
 bool Module::ReportError() {
@@ -363,19 +368,14 @@ bool Module::Write(std::ostream& raw_stream,
 
   if (symbol_data & SYMBOLS_AND_FILES) {
     // Get all referenced inline origins.
-    set<InlineOrigin*, InlineOriginCompare> inline_origins =
-        CreateInlineOrigins();
-    AssignSourceIds();
+    vector<InlineOrigin*> inline_origins = CreateInlineOrigins();
+    vector<File*> used_files = AssignSourceIdsImpl();
 
     // Write out files.
-    for (FileByNameMap::iterator file_it = files_.begin();
-         file_it != files_.end(); ++file_it) {
-      File* file = file_it->second;
-      if (file->source_id >= 0) {
-        stream << "FILE " << file->source_id << " " <<  file->name << "\n";
-        if (!stream.good())
-          return ReportError();
-      }
+    for (File* file : used_files) {
+      stream << "FILE " << file->source_id << " " << file->name << "\n";
+      if (!stream.good())
+        return ReportError();
     }
 
     // Write out inline origins.

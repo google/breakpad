@@ -243,8 +243,7 @@ TEST(Module, WriteOmitUnusedFiles) {
   m.AddFunction(std::move(function));
   m.AssignSourceIds();
 
-  vector<Module::File*> vec;
-  m.GetFiles(&vec);
+  vector<Module::File*> vec = m.GetFiles();
   EXPECT_EQ((size_t) 3, vec.size());
   EXPECT_STREQ("filename1", vec[0]->name.c_str());
   EXPECT_NE(-1, vec[0]->source_id);

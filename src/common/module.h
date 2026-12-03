@@ -82,7 +82,7 @@ class Module {
 
   // A source file.
   struct File {
-    explicit File(const std::string& name_input)
+    explicit File(std::string_view name_input)
         : name(name_input), source_id(0) {}
 
     // The name of the source file.
@@ -259,12 +259,6 @@ class Module {
     }
   };
 
-  struct InlineOriginCompare {
-    bool operator()(const InlineOrigin* lhs, const InlineOrigin* rhs) const {
-      return lhs->name < rhs->name;
-    }
-  };
-
   struct ExternCompare {
     // Defining is_transparent allows
     // std::set<std::unique_ptr<Extern>, ExternCompare>::find() to be called
@@ -331,14 +325,13 @@ class Module {
 
   // If this module has a file named NAME, return a pointer to it. If
   // it has none, then create one and return a pointer to the new
-  // file. This module owns all File objects created using these
-  // functions; destroying the module destroys them as well.
-  File* FindFile(const std::string& name);
-  File* FindFile(const char* name);
+  // file. This module owns all File objects created using this
+  // function; destroying the module destroys them as well.
+  File* FindFile(std::string_view name);
 
   // If this module has a file named NAME, return a pointer to it.
-  // Otherwise, return NULL.
-  File* FindExistingFile(const std::string& name);
+  // Otherwise, return nullptr.
+  File* FindExistingFile(std::string_view name) const;
 
   // Insert pointers to the functions added to this module at I in
   // VEC. The pointed-to Functions are still owned by this module.
@@ -354,12 +347,12 @@ class Module {
   // appropriate interface.)
   void GetExterns(vector<Extern*>* vec, vector<Extern*>::iterator i);
 
-  // Clear VEC and fill it with pointers to the Files added to this
-  // module, sorted by name. The pointed-to Files are still owned by
-  // this module. (Since this is effectively a copy of the file list,
-  // this is mostly useful for testing; other uses should probably get
-  // a more appropriate interface.)
-  void GetFiles(vector<File*>* vec);
+  // Return pointers to the Files added to this module, sorted by name.
+  // The pointed-to Files are still owned by this module. (Since this is
+  // effectively a copy of the file list, this is mostly useful for
+  // testing; other uses should probably get a more appropriate
+  // interface.)
+  vector<File*> GetFiles() const;
 
   // Clear VEC and fill it with pointers to the StackFrameEntry
   // objects that have been added to this module. (Since this is
@@ -420,9 +413,11 @@ class Module {
   // range, or if no ranges have been specified.
   bool AddressIsInModule(Address address) const;
 
+  vector<File*> AssignSourceIdsImpl();
+
   // Assigns sequential IDs to referenced InlineOrigins (sharing an ID across
-  // duplicate names) and returns the deduplicated set sorted by name.
-  set<InlineOrigin*, InlineOriginCompare> CreateInlineOrigins();
+  // duplicate names) and returns the deduplicated vector sorted by name.
+  vector<InlineOrigin*> CreateInlineOrigins();
 
   // Module header entries.
   std::string name_, os_, architecture_, id_, code_id_;
@@ -436,29 +431,16 @@ class Module {
   // add elements residing outside these ranges will be silently filtered.
   vector<Range> address_ranges_;
 
-  // Relation for maps whose keys are strings shared with some other
-  // structure.
-  struct CompareStringPtrs {
-    bool operator()(const std::string* x, const std::string* y) const {
-      return *x < *y;
-    }
-  };
-
-  // A map from filenames to File structures.  The map's keys are
-  // pointers to the Files' names.
-  typedef map<const std::string*, File*, CompareStringPtrs> FileByNameMap;
-
   // A set containing Function structures, sorted by address.
   typedef set<std::unique_ptr<Function>, FunctionCompare> FunctionSet;
 
   // A set containing Extern structures, sorted by address.
   typedef set<std::unique_ptr<Extern>, ExternCompare> ExternSet;
 
-  // The module owns all the files and functions that have been added
-  // to it; destroying the module frees the Files and Functions these
-  // point to.
-  FileByNameMap files_;    // This module's source files.
-  FunctionSet functions_;  // This module's functions.
+  // The keys refer to the associated File::name, so the values must be stored
+  // as std::unique_ptr.
+  unordered_map<std::string_view, std::unique_ptr<File>> files_;
+  FunctionSet functions_;
   // Used to quickly look up the first function added at a particular address.
   unordered_map<Address, Function*> function_addresses_;
 
