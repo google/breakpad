@@ -39,6 +39,7 @@
 
 #include <stdint.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -65,7 +66,6 @@ class StabsToModule: public google_breakpad::StabsHandler {
       module_(module),
       in_compilation_unit_(false),
       comp_unit_base_address_(0),
-      current_function_(nullptr),
       current_source_file_(nullptr),
       current_source_file_name_(nullptr) { }
   ~StabsToModule();
@@ -105,7 +105,7 @@ class StabsToModule: public google_breakpad::StabsHandler {
   // We could just stick them in module_ from the outset, but if
   // module_ already contains data gathered from other debugging
   // formats, that would complicate the size computation.
-  vector<Module::Function*> functions_;
+  vector<std::unique_ptr<Module::Function>> functions_;
 
   // Boundary addresses.  STABS doesn't necessarily supply sizes for
   // functions and lines, so we need to compute them ourselves by
@@ -124,7 +124,7 @@ class StabsToModule: public google_breakpad::StabsHandler {
   Module::Address comp_unit_base_address_;
 
   // The function we're currently contributing lines to.
-  Module::Function *current_function_;
+  std::unique_ptr<Module::Function> current_function_;
 
   // The last Module::File we got a line number in.
   Module::File *current_source_file_;

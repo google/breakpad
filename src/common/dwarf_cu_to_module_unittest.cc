@@ -1681,6 +1681,61 @@ TEST_F(Specifications, UnhandledInterCU) {
   }
 }
 
+TEST_F(Specifications, ForwardRefCleanup) {
+  // Only allow functions in [0x2000, 0x2100) so Module::AddFunction() rejects
+  // 0x1000 and accepts 0x2000.
+  module_.SetAddressRanges({Module::Range(0x2000, 0x100)});
+  EXPECT_CALL(reporter_, UncoveredFunction(_)).Times(2);
+  reporter_.SetCUName("compilation-unit-name");
+
+  auto run_cu = [&](bool finish, auto&& populate) {
+    DwarfCUToModule cu(&file_context_, &line_reader_, nullptr, &reporter_);
+    ASSERT_TRUE(cu.StartCompilationUnit(0, 1, 2, 3, 3));
+    ASSERT_TRUE(cu.StartRootDIE(1, google_breakpad::DW_TAG_compile_unit));
+    ASSERT_TRUE(cu.EndAttributes());
+    populate(&cu);
+    if (finish)
+      cu.Finish();
+  };
+
+  // Target offsets must exceed DefinitionDIE's hardcoded offset
+  // (0x6ccfea031a9e6cc9ULL) to be treated as forward references.
+  constexpr uint64_t kRejectedSpec = 0x7000000000000000ULL;
+  constexpr uint64_t kAcceptedSpec = 0x8000000000000000ULL;
+  constexpr uint64_t kAbortedSpec = 0x9000000000000000ULL;
+
+  // Finished CU: one rejected function (erased from forward_ref_die_to_func in
+  // Finish()) and one accepted function (kept for later name fixup).
+  ASSERT_NO_FATAL_FAILURE(run_cu(/*finish=*/true, [&](DIEHandler* cu) {
+    DefinitionDIE(cu, google_breakpad::DW_TAG_subprogram, kRejectedSpec, "",
+                  0x1000, 0x10);
+    DefinitionDIE(cu, google_breakpad::DW_TAG_subprogram, kAcceptedSpec, "",
+                  0x2000, 0x10);
+  }));
+
+  // Aborted CU: destroyed without Finish(), so ~CUContext() must erase its
+  // forward_ref_die_to_func entry before destroying the function.
+  ASSERT_NO_FATAL_FAILURE(run_cu(/*finish=*/false, [&](DIEHandler* cu) {
+    DefinitionDIE(cu, google_breakpad::DW_TAG_subprogram, kAbortedSpec, "",
+                  0x2050, 0x10);
+  }));
+
+  // Subsequent CU defines all three forward-referenced declarations. Resolving
+  // the rejected/aborted targets must not touch freed functions, while the
+  // accepted target must fix up its function's name.
+  ASSERT_NO_FATAL_FAILURE(run_cu(/*finish=*/true, [&](DIEHandler* cu) {
+    DeclarationDIE(cu, kRejectedSpec, google_breakpad::DW_TAG_subprogram,
+                   "rejected_target", "");
+    DeclarationDIE(cu, kAcceptedSpec, google_breakpad::DW_TAG_subprogram,
+                   "resolved_target", "");
+    DeclarationDIE(cu, kAbortedSpec, google_breakpad::DW_TAG_subprogram,
+                   "aborted_target", "");
+  }));
+
+  TestFunctionCount(1);
+  TestFunction(0, "resolved_target", 0x2000, 0x10);
+}
+
 TEST_F(Specifications, BadOffset) {
   PushLine(0xa0277efd7ce83771ULL, 0x149554a184c730c1ULL, "line-file", 56636272);
 

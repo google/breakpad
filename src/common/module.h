@@ -251,7 +251,8 @@ class Module {
   };
 
   struct FunctionCompare {
-    bool operator() (const Function* lhs, const Function* rhs) const {
+    bool operator()(const std::unique_ptr<Function>& lhs,
+                    const std::unique_ptr<Function>& rhs) const {
       if (lhs->address == rhs->address)
         return lhs->name < rhs->name;
       return lhs->address < rhs->address;
@@ -314,10 +315,9 @@ class Module {
   void SetAddressRanges(const vector<Range>& ranges);
 
   // Add FUNCTION to the module. FUNCTION's name must not be empty.
-  // This module owns all Function objects added with this function:
-  // destroying the module destroys them as well.
-  // Return false if the function is duplicate and needs to be freed.
-  bool AddFunction(Function* function);
+  // Returns true if FUNCTION was added, or false if it was ignored (out of
+  // address range or duplicate).
+  bool AddFunction(std::unique_ptr<Function> function);
 
   // Add STACK_FRAME_ENTRY to the module.
   // This module owns all StackFrameEntry objects added with this
@@ -389,7 +389,7 @@ class Module {
   // - a header based on the values given to the constructor,
   // If symbol_data is not CFI then:
   // - the source files added via FindFile,
-  // - the functions added via AddFunctions, each with its lines,
+  // - the functions added via AddFunction, each with its lines,
   // - all public records,
   // If symbol_data is CFI then:
   // - all CFI records.
@@ -449,7 +449,7 @@ class Module {
   typedef map<const std::string*, File*, CompareStringPtrs> FileByNameMap;
 
   // A set containing Function structures, sorted by address.
-  typedef set<Function*, FunctionCompare> FunctionSet;
+  typedef set<std::unique_ptr<Function>, FunctionCompare> FunctionSet;
 
   // A set containing Extern structures, sorted by address.
   typedef set<std::unique_ptr<Extern>, ExternCompare> ExternSet;

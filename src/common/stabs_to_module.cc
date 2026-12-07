@@ -61,14 +61,7 @@ static std::string Demangle(const std::string& mangled) {
   return std::string(mangled);
 }
 
-StabsToModule::~StabsToModule() {
-  // Free any functions we've accumulated but not added to the module.
-  for (vector<Module::Function*>::const_iterator func_it = functions_.begin();
-       func_it != functions_.end(); func_it++)
-    delete *func_it;
-  // Free any function that we're currently within.
-  delete current_function_;
-}
+StabsToModule::~StabsToModule() = default;
 
 bool StabsToModule::StartCompilationUnit(const char *name, uint64_t address,
                                          const char *build_directory) {
@@ -94,12 +87,12 @@ bool StabsToModule::EndCompilationUnit(uint64_t address) {
 
 bool StabsToModule::StartFunction(const std::string& name, uint64_t address) {
   assert(!current_function_);
-  Module::Function* f =
-      new Module::Function(module_->AddStringToPool(Demangle(name)), address);
+  auto f = std::make_unique<Module::Function>(
+      module_->AddStringToPool(Demangle(name)), address);
   Module::Range r(address, 0); // We compute this in StabsToModule::Finalize().
   f->ranges.push_back(r);
   f->parameter_size = 0; // We don't provide this information.
-  current_function_ = f;
+  current_function_ = std::move(f);
   boundaries_.push_back(static_cast<Module::Address>(address));
   return true;
 }
@@ -111,10 +104,8 @@ bool StabsToModule::EndFunction(uint64_t address) {
   // of duplicated entries for functions in the STABS data. We will
   // count on the Module to remove the duplicates.
   if (current_function_->address >= comp_unit_base_address_)
-    functions_.push_back(current_function_);
-  else
-    delete current_function_;
-  current_function_ = nullptr;
+    functions_.push_back(std::move(current_function_));
+  current_function_.reset();
   if (address)
     boundaries_.push_back(static_cast<Module::Address>(address));
   return true;
@@ -163,12 +154,12 @@ void StabsToModule::Finalize() {
   sort(boundaries_.begin(), boundaries_.end());
   // Sort all functions by address, just for neatness.
   sort(functions_.begin(), functions_.end(),
-       Module::Function::CompareByAddress);
+       [](const std::unique_ptr<Module::Function>& a,
+          const std::unique_ptr<Module::Function>& b) {
+         return Module::Function::CompareByAddress(a.get(), b.get());
+       });
 
-  for (vector<Module::Function*>::const_iterator func_it = functions_.begin();
-       func_it != functions_.end();
-       func_it++) {
-    Module::Function *f = *func_it;
+  for (const std::unique_ptr<Module::Function>& f : functions_) {
     // Compute the function f's size.
     vector<Module::Address>::const_iterator boundary
         = std::upper_bound(boundaries_.begin(), boundaries_.end(), f->address);
@@ -196,11 +187,9 @@ void StabsToModule::Finalize() {
     }
   }
   // Now that everything has a size, add our functions to the module, and
-  // dispose of our private list. Delete the functions that we fail to add, so
-  // they aren't leaked.
-  for (Module::Function* func: functions_)
-    if (!module_->AddFunction(func))
-      delete func;
+  // dispose of our private list.
+  for (std::unique_ptr<Module::Function>& func : functions_)
+    module_->AddFunction(std::move(func));
   functions_.clear();
 }
 

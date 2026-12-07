@@ -84,10 +84,6 @@ Module::Module(const std::string& name, const std::string& os,
 Module::~Module() {
   for (FileByNameMap::iterator it = files_.begin(); it != files_.end(); ++it)
     delete it->second;
-  for (FunctionSet::iterator it = functions_.begin();
-       it != functions_.end(); ++it) {
-    delete *it;
-  }
 }
 
 void Module::SetLoadAddress(Address address) {
@@ -98,9 +94,10 @@ void Module::SetAddressRanges(const vector<Range>& ranges) {
   address_ranges_ = ranges;
 }
 
-bool Module::AddFunction(Function* function) {
+bool Module::AddFunction(std::unique_ptr<Function> function) {
   // FUNC lines must not hold an empty name, so catch the problem early if
   // callers try to add one.
+  assert(function != nullptr);
   assert(!function->name.empty());
 
   if (!AddressIsInModule(function->address)) {
@@ -157,21 +154,15 @@ bool Module::AddFunction(Function* function) {
 #endif
   if (enable_multiple_field_) {
     auto [it, inserted] =
-        function_addresses_.emplace(function->address, function);
+        function_addresses_.emplace(function->address, function.get());
     if (!inserted) {
       it->second->is_multiple = true;
-      // Free the duplicate that was not inserted because this Module
-      // now owns it.
       return false;
     }
   }
-  std::pair<FunctionSet::iterator, bool> ret = functions_.insert(function);
-  if (!ret.second && (*ret.first != function)) {
-    // Free the duplicate that was not inserted because this Module
-    // now owns it.
-    return false;
-  }
-  return true;
+  bool inserted = functions_.insert(std::move(function)).second;
+  assert(!enable_multiple_field_ || inserted);
+  return inserted;
 }
 
 void Module::AddStackFrameEntry(std::unique_ptr<StackFrameEntry> stack_frame_entry) {
@@ -195,7 +186,11 @@ void Module::AddExtern(std::unique_ptr<Extern> ext) {
 
 void Module::GetFunctions(vector<Function*>* vec,
                           vector<Function*>::iterator i) {
-  vec->insert(i, functions_.begin(), functions_.end());
+  auto pos = vec->insert(i, functions_.size(), nullptr);
+  for (const std::unique_ptr<Function>& func : functions_) {
+    *pos = func.get();
+    ++pos;
+  }
 }
 
 void Module::GetExterns(vector<Extern*>* vec,
@@ -262,9 +257,7 @@ void Module::AssignSourceIds() {
 
   // Next, mark all files actually cited by our functions' line number
   // info, by setting each one's source id to zero.
-  for (FunctionSet::const_iterator func_it = functions_.begin();
-       func_it != functions_.end(); ++func_it) {
-    Function* func = *func_it;
+  for (const std::unique_ptr<Function>& func : functions_) {
     for (vector<Line>::iterator line_it = func->lines.begin();
          line_it != func->lines.end(); ++line_it)
       line_it->file->source_id = 0;
@@ -279,7 +272,7 @@ void Module::AssignSourceIds() {
       in->call_site_file->source_id = 0;
     }
   };
-  for (auto func : functions_) {
+  for (const std::unique_ptr<Function>& func : functions_) {
     Inline::InlineDFS(func->inlines, markInlineFiles);
   }
 
@@ -303,7 +296,7 @@ Module::CreateInlineOrigins() {
   auto mark_origin = [&](unique_ptr<Inline>& in) {
     inline_origins_[in->origin_index].id = 0;
   };
-  for (Function* func : functions_)
+  for (const std::unique_ptr<Function>& func : functions_)
     Module::Inline::InlineDFS(func->inlines, mark_origin);
 
   set<InlineOrigin*, InlineOriginCompare> inline_origins;
@@ -392,9 +385,7 @@ bool Module::Write(std::ostream& raw_stream,
         return ReportError();
     }
     // Write out functions and their inlines and lines.
-    for (FunctionSet::const_iterator func_it = functions_.begin();
-         func_it != functions_.end(); ++func_it) {
-      Function* func = *func_it;
+    for (const std::unique_ptr<Function>& func : functions_) {
       vector<Line>::iterator line_it = func->lines.begin();
       for (auto range_it = func->ranges.cbegin();
            range_it != func->ranges.cend(); ++range_it) {

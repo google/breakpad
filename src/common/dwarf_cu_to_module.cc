@@ -276,6 +276,16 @@ class InlineOriginMap {
   unordered_map<size_t, vector<size_t>> unnamed_aliases_;
 };
 
+// A Module::Function parsed in the current CU that is waiting for
+// DwarfCUToModule::Finish() to assign lines and inline files and transfer it
+// to Module. `forward_ref_die_offset` (0 if none) records the offset under
+// which `function.get()` was registered in FilePrivate::forward_ref_die_to_func
+// so rejected or unfinished functions can be unregistered before destruction.
+struct PendingFunction {
+  std::unique_ptr<Module::Function> function;
+  uint64_t forward_ref_die_offset = 0;
+};
+
 }  // namespace
 
 // Data global to the DWARF-bearing file that is private to the
@@ -367,11 +377,13 @@ struct DwarfCUToModule::CUContext {
         str_offsets_base(0) {}
 
   ~CUContext() {
-    for (vector<Module::Function*>::iterator it = functions.begin();
-         it != functions.end(); ++it) {
-      delete *it;
+    for (const PendingFunction& entry : functions) {
+      if (entry.forward_ref_die_offset != 0) {
+        file_context->file_private_->forward_ref_die_to_func.erase(
+            entry.forward_ref_die_offset);
+      }
     }
-  };
+  }
 
   // Dwarf version of the source CU.
   uint8_t version;
@@ -443,13 +455,12 @@ struct DwarfCUToModule::CUContext {
 
   // The functions defined in this compilation unit. We accumulate
   // them here during parsing. Then, in DwarfCUToModule::Finish, we
-  // assign them lines and add them to file_context->module.
+  // assign them lines and inline files and add them to file_context->module_.
   //
-  // Destroying this destroys all the functions this vector points to.
-  vector<Module::Function*> functions;
-
-  // A map of function pointers to the its forward specification DIE's offset.
-  map<Module::Function*, uint64_t> spec_function_offsets;
+  // If this CUContext is destroyed before Finish() clears this vector,
+  // ~CUContext() unregisters any remaining forward_ref_die_to_func entries
+  // before the functions are destroyed.
+  vector<PendingFunction> functions;
 };
 
 // Information about the context of a particular DIE. This is for
@@ -1123,7 +1134,7 @@ void DwarfCUToModule::FuncHandler::Finish() {
     StringView name = name_.empty() ? kNameOmitted : name_;
     // Create a Module::Function based on the data we've gathered, and
     // add it to the functions_ list.
-    std::unique_ptr<Module::Function> func(new Module::Function(name, low_pc_));
+    auto func = std::make_unique<Module::Function>(name, low_pc_);
     func->ranges = ranges;
     func->parameter_size = 0;
     // If the name was unqualified, prefer the Extern name if there's a mismatch
@@ -1132,17 +1143,14 @@ void DwarfCUToModule::FuncHandler::Finish() {
     if (func->address) {
       // If the function address is zero this is a sign that this function
       // description is just empty debug data and should just be discarded.
-      cu_context_->functions.push_back(func.release());
+      func->inlines.swap(child_inlines_);
+      Module::Function* func_ptr = func.get();
+      cu_context_->functions.push_back(
+          {std::move(func), forward_ref_die_offset_});
       if (forward_ref_die_offset_ != 0) {
         cu_context_->file_context->file_private_
-            ->forward_ref_die_to_func[forward_ref_die_offset_] =
-            cu_context_->functions.back();
-
-        cu_context_->spec_function_offsets[cu_context_->functions.back()] =
-            forward_ref_die_offset_;
+            ->forward_ref_die_to_func[forward_ref_die_offset_] = func_ptr;
       }
-
-      cu_context_->functions.back()->inlines.swap(child_inlines_);
     }
   } else if (inline_) {
     AbstractOrigin origin(name_);
@@ -1498,20 +1506,16 @@ class FunctionRange {
 // them. The array is sorted in ascending order and the ranges are non
 // empty and non-overlapping.
 
-static void FillSortedFunctionRanges(vector<FunctionRange>& dest_ranges,
-                                     vector<Module::Function*>* functions) {
-  for (vector<Module::Function*>::const_iterator func_it = functions->cbegin();
-       func_it != functions->cend();
-       func_it++)
-  {
-    Module::Function* func = *func_it;
-    vector<Module::Range>& ranges = func->ranges;
-    for (vector<Module::Range>::const_iterator ranges_it = ranges.cbegin();
-         ranges_it != ranges.cend();
-         ++ranges_it) {
-      FunctionRange range(*ranges_it, func);
+static void FillSortedFunctionRanges(
+    vector<FunctionRange>& dest_ranges,
+    const vector<PendingFunction>& functions) {
+  for (const PendingFunction& entry : functions) {
+    Module::Function* func = entry.function.get();
+    const vector<Module::Range>& ranges = func->ranges;
+    for (const Module::Range& r : ranges) {
+      FunctionRange range(r, func);
       if (range.size != 0) {
-          dest_ranges.push_back(range);
+        dest_ranges.push_back(range);
       }
     }
   }
@@ -1534,7 +1538,7 @@ inline bool within(const T& item, Module::Address address) {
 }
 
 void DwarfCUToModule::AssignLinesToFunctions() {
-  vector<Module::Function*>* functions = &cu_context_->functions;
+  vector<PendingFunction>* functions = &cu_context_->functions;
   WarningReporter* reporter = cu_context_->reporter;
 
   // This would be simpler if we assumed that source line entries
@@ -1550,7 +1554,10 @@ void DwarfCUToModule::AssignLinesToFunctions() {
 
   // Put both our functions and lines in order by address.
   std::sort(functions->begin(), functions->end(),
-            Module::Function::CompareByAddress);
+            [](const PendingFunction& a, const PendingFunction& b) {
+              return Module::Function::CompareByAddress(a.function.get(),
+                                                        b.function.get());
+            });
   std::sort(lines_.begin(), lines_.end(), Module::Line::CompareByAddress);
 
   // The last line that we used any piece of.  We use this only for
@@ -1564,7 +1571,7 @@ void DwarfCUToModule::AssignLinesToFunctions() {
 
   // Prepare a sorted list of ranges with range-to-function mapping
   vector<FunctionRange> sorted_ranges;
-  FillSortedFunctionRanges(sorted_ranges, functions);
+  FillSortedFunctionRanges(sorted_ranges, *functions);
 
   // Make a single pass through both the range and line vectors from lower to
   // higher addresses, populating each range's function lines vector with lines
@@ -1740,8 +1747,8 @@ void DwarfCUToModule::AssignFilesToInlines() {
   auto assignFile = [this](unique_ptr<Module::Inline>& in) {
     in->call_site_file = files_[in->call_site_file_id];
   };
-  for (auto func : cu_context_->functions) {
-    Module::Inline::InlineDFS(func->inlines, assignFile);
+  for (PendingFunction& entry : cu_context_->functions) {
+    Module::Inline::InlineDFS(entry.function->inlines, assignFile);
   }
 }
 
@@ -1758,7 +1765,7 @@ void DwarfCUToModule::Finish() {
   if (has_source_line_info_)
     ReadSourceLines(source_line_offset_);
 
-  vector<Module::Function*>* functions = &cu_context_->functions;
+  vector<PendingFunction>* functions = &cu_context_->functions;
 
   // Dole out lines to the appropriate functions.
   AssignLinesToFunctions();
@@ -1767,14 +1774,15 @@ void DwarfCUToModule::Finish() {
 
   // Add our functions, which now have source lines assigned to them,
   // to module_, and remove duplicate functions.
-  for (Module::Function* func : *functions)
-    if (!cu_context_->file_context->module_->AddFunction(func)) {
-      auto iter = cu_context_->spec_function_offsets.find(func);
-      if (iter != cu_context_->spec_function_offsets.end())
+  for (PendingFunction& entry : *functions) {
+    if (!cu_context_->file_context->module_->AddFunction(
+            std::move(entry.function))) {
+      if (entry.forward_ref_die_offset != 0) {
         cu_context_->file_context->file_private_->forward_ref_die_to_func.erase(
-            iter->second);
-      delete func;
+            entry.forward_ref_die_offset);
+      }
     }
+  }
 
   // Ownership of the function objects has shifted from cu_context to
   // the Module.

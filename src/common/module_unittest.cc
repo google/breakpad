@@ -54,12 +54,13 @@ using std::stringstream;
 using std::vector;
 using testing::ContainerEq;
 
-static Module::Function* generate_duplicate_function(StringView name) {
+static std::unique_ptr<Module::Function> generate_duplicate_function(
+    StringView name) {
   const Module::Address DUP_ADDRESS = 0xd35402aac7a7ad5cULL;
   const Module::Address DUP_SIZE = 0x200b26e605f99071ULL;
   const Module::Address DUP_PARAMETER_SIZE = 0xf14ac4fed48c4a99ULL;
 
-  Module::Function* function = new Module::Function(name, DUP_ADDRESS);
+  auto function = std::make_unique<Module::Function>(name, DUP_ADDRESS);
   Module::Range range(DUP_ADDRESS, DUP_SIZE);
   function->ranges.push_back(range);
   function->parameter_size = DUP_PARAMETER_SIZE;
@@ -96,7 +97,7 @@ TEST(Module, WriteOneLineFunc) {
   Module m(MODULE_NAME, MODULE_OS, MODULE_ARCH, MODULE_ID);
 
   Module::File* file = m.FindFile("file_name.cc");
-  Module::Function* function = new Module::Function(
+  auto function = std::make_unique<Module::Function>(
       "function_name", 0xe165bf8023b9d9abULL);
   Module::Range range(0xe165bf8023b9d9abULL, 0x1e4bb0eb1cbf5b09ULL);
   function->ranges.push_back(range);
@@ -104,7 +105,7 @@ TEST(Module, WriteOneLineFunc) {
   Module::Line line = { 0xe165bf8023b9d9abULL, 0x1e4bb0eb1cbf5b09ULL,
                         file, 67519080 };
   function->lines.push_back(line);
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -125,7 +126,7 @@ TEST(Module, WriteRelativeLoadAddress) {
   Module::File* file2 = m.FindFile("filename-a.cc");
 
   // A function.
-  Module::Function* function = new Module::Function(
+  auto function = std::make_unique<Module::Function>(
       "A_FLIBBERTIJIBBET::a_will_o_the_wisp(a clown)", 0xbec774ea5dd935f3ULL);
   Module::Range range(0xbec774ea5dd935f3ULL, 0x2922088f98d3f6fcULL);
   function->ranges.push_back(range);
@@ -139,7 +140,7 @@ TEST(Module, WriteRelativeLoadAddress) {
   function->lines.push_back(line2);
   function->lines.push_back(line1);
 
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
 
   // Some stack information.
   auto entry = std::make_unique<Module::StackFrameEntry>();
@@ -184,7 +185,7 @@ TEST(Module, WritePreserveLoadAddress) {
   m.SetLoadAddress(0x1337ULL);
 
   Module::File* file = m.FindFile("filename-a.cc");
-  Module::Function* function = new Module::Function(
+  auto function = std::make_unique<Module::Function>(
       "do_stuff", 0x110ULL);
   Module::Range range(0x110ULL, 0x210ULL);
   function->ranges.push_back(range);
@@ -192,7 +193,7 @@ TEST(Module, WritePreserveLoadAddress) {
   Module::Line line1 = { 0x110ULL, 0x1ULL,
                          file, 20ULL };
   function->lines.push_back(line1);
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
 
   // Some stack information.
   auto entry = std::make_unique<Module::StackFrameEntry>();
@@ -226,7 +227,7 @@ TEST(Module, WriteOmitUnusedFiles) {
   Module::File* file3 = m.FindFile("filename3");
 
   // Create a function.
-  Module::Function* function = new Module::Function(
+  auto function = std::make_unique<Module::Function>(
       "function_name", 0x9b926d464f0b9384ULL);
   Module::Range range(0x9b926d464f0b9384ULL, 0x4f524a4ba795e6a6ULL);
   function->ranges.push_back(range);
@@ -239,7 +240,7 @@ TEST(Module, WriteOmitUnusedFiles) {
                          file3, 28113549 };
   function->lines.push_back(line1);
   function->lines.push_back(line2);
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
   m.AssignSourceIds();
 
   vector<Module::File*> vec;
@@ -274,7 +275,7 @@ TEST(Module, WriteNoCFI) {
   Module::File* file1 = m.FindFile("filename.cc");
 
   // A function.
-  Module::Function* function = new Module::Function(
+  auto function = std::make_unique<Module::Function>(
       "A_FLIBBERTIJIBBET::a_will_o_the_wisp(a clown)", 0xbec774ea5dd935f3ULL);
   Module::Range range(0xbec774ea5dd935f3ULL, 0x2922088f98d3f6fcULL);
   function->ranges.push_back(range);
@@ -285,7 +286,7 @@ TEST(Module, WriteNoCFI) {
                          file1, 41676901 };
   function->lines.push_back(line1);
 
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
 
   // Some stack information.
   auto entry = std::make_unique<Module::StackFrameEntry>();
@@ -317,25 +318,22 @@ TEST(Module, ConstructAddFunction) {
   Module m(MODULE_NAME, MODULE_OS, MODULE_ARCH, MODULE_ID);
 
   // Two functions.
-  Module::Function* function1 = new Module::Function(
+  auto function1 = std::make_unique<Module::Function>(
       "_without_form", 0xd35024aa7ca7da5cULL);
+  Module::Function* function1_ptr = function1.get();
   Module::Range r1(0xd35024aa7ca7da5cULL, 0x200b26e605f99071ULL);
   function1->ranges.push_back(r1);
   function1->parameter_size = 0xf14ac4fed48c4a99ULL;
 
-  Module::Function* function2 = new Module::Function(
+  auto function2 = std::make_unique<Module::Function>(
       "_and_void", 0x2987743d0b35b13fULL);
+  Module::Function* function2_ptr = function2.get();
   Module::Range r2(0x2987743d0b35b13fULL, 0xb369db048deb3010ULL);
   function2->ranges.push_back(r2);
   function2->parameter_size = 0x938e556cb5a79988ULL;
 
-  // Put them in a vector.
-  vector<Module::Function*> vec;
-  vec.push_back(function1);
-  vec.push_back(function2);
-
-  for (Module::Function* func: vec)
-    m.AddFunction(func);
+  m.AddFunction(std::move(function1));
+  m.AddFunction(std::move(function2));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -347,10 +345,10 @@ TEST(Module, ConstructAddFunction) {
                contents.c_str());
 
   // Check that m.GetFunctions returns the functions we expect.
-  vec.clear();
+  vector<Module::Function*> vec;
   m.GetFunctions(&vec, vec.end());
-  EXPECT_TRUE(vec.end() != find(vec.begin(), vec.end(), function1));
-  EXPECT_TRUE(vec.end() != find(vec.begin(), vec.end(), function2));
+  EXPECT_TRUE(vec.end() != find(vec.begin(), vec.end(), function1_ptr));
+  EXPECT_TRUE(vec.end() != find(vec.begin(), vec.end(), function2_ptr));
   EXPECT_EQ((size_t) 2, vec.size());
 }
 
@@ -382,14 +380,14 @@ TEST(Module, WriteOutOfRangeAddresses) {
 
   // Add a function outside the allowed range.
   Module::File* file = m.FindFile("file_name.cc");
-  Module::Function* function = new Module::Function(
+  auto function = std::make_unique<Module::Function>(
       "function_name", 0x4000ULL);
   Module::Range range(0x4000ULL, 0x1000ULL);
   function->ranges.push_back(range);
   function->parameter_size = 0x100ULL;
   Module::Line line = { 0x4000ULL, 0x100ULL, file, 67519080 };
   function->lines.push_back(line);
-  m.AddFunction(function);
+  EXPECT_FALSE(m.AddFunction(std::move(function)));
 
   // Add an extern outside the allowed range.
   auto extern1 = std::make_unique<Module::Extern>(0x5000ULL);
@@ -401,9 +399,6 @@ TEST(Module, WriteOutOfRangeAddresses) {
   EXPECT_STREQ("MODULE os-name architecture id-string name with spaces\n"
                "STACK CFI INIT 2000 100 \n",
                s.str().c_str());
-
-  // Cleanup - Prevent Memory Leak errors.
-  delete (function);
 }
 
 TEST(Module, ConstructAddFrames) {
@@ -511,14 +506,11 @@ TEST(Module, ConstructDuplicateFunctions) {
   Module m(MODULE_NAME, MODULE_OS, MODULE_ARCH, MODULE_ID);
 
   // Two functions.
-  Module::Function* function1 = generate_duplicate_function("_without_form");
-  Module::Function* function2 = generate_duplicate_function("_without_form");
+  auto function1 = generate_duplicate_function("_without_form");
+  auto function2 = generate_duplicate_function("_without_form");
 
-  m.AddFunction(function1);
-  // If this succeeds, we'll have a double-free with the `delete` below. Avoid
-  // that.
-  ASSERT_FALSE(m.AddFunction(function2));
-  delete function2;
+  ASSERT_TRUE(m.AddFunction(std::move(function1)));
+  ASSERT_FALSE(m.AddFunction(std::move(function2)));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -533,11 +525,11 @@ TEST(Module, ConstructFunctionsWithSameAddress) {
   Module m(MODULE_NAME, MODULE_OS, MODULE_ARCH, MODULE_ID);
 
   // Two functions.
-  Module::Function* function1 = generate_duplicate_function("_without_form");
-  Module::Function* function2 = generate_duplicate_function("_and_void");
+  auto function1 = generate_duplicate_function("_without_form");
+  auto function2 = generate_duplicate_function("_and_void");
 
-  m.AddFunction(function1);
-  m.AddFunction(function2);
+  ASSERT_TRUE(m.AddFunction(std::move(function1)));
+  ASSERT_TRUE(m.AddFunction(std::move(function2)));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -559,14 +551,11 @@ TEST(Module, ConstructFunctionsWithSameAddressMultiple) {
   Module m(MODULE_NAME, MODULE_OS, MODULE_ARCH, MODULE_ID, "", true);
 
   // Two functions.
-  Module::Function* function1 = generate_duplicate_function("_without_form");
-  Module::Function* function2 = generate_duplicate_function("_and_void");
+  auto function1 = generate_duplicate_function("_without_form");
+  auto function2 = generate_duplicate_function("_and_void");
 
-  m.AddFunction(function1);
-  // If this succeeds, we'll have a double-free with the `delete` below. Avoid
-  // that.
-  ASSERT_FALSE(m.AddFunction(function2));
-  delete function2;
+  ASSERT_TRUE(m.AddFunction(std::move(function1)));
+  ASSERT_FALSE(m.AddFunction(std::move(function2)));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -588,11 +577,7 @@ TEST(Module, ConstructFunctionsWithMultipleAddressesAndDuplicates) {
     auto function = std::make_unique<Module::Function>(name, address);
     function->ranges.emplace_back(address, 0x10);
     function->parameter_size = 0;
-    if (m.AddFunction(function.get())) {
-      function.release();
-      return true;
-    }
-    return false;
+    return m.AddFunction(std::move(function));
   };
 
   ASSERT_TRUE(add_function("func_a", 0x1000));
@@ -701,11 +686,11 @@ TEST(Module, ConstructFunctionsAndExternsWithSameAddress) {
   m.AddExtern(std::move(extern1));
   m.AddExtern(std::move(extern2));
 
-  Module::Function* function = new Module::Function("_xyz", 0xfff0);
+  auto function = std::make_unique<Module::Function>("_xyz", 0xfff0);
   Module::Range range(0xfff0, 0x10);
   function->ranges.push_back(range);
   function->parameter_size = 0;
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -732,11 +717,11 @@ TEST(Module, ConstructFunctionsAndExternsWithSameAddressPreferExternName) {
   m.AddExtern(std::move(extern1));
   m.AddExtern(std::move(extern2));
 
-  Module::Function* function = new Module::Function("function2", 0xfff0);
+  auto function = std::make_unique<Module::Function>("function2", 0xfff0);
   Module::Range range(0xfff0, 0x10);
   function->ranges.push_back(range);
   function->parameter_size = 0;
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -763,11 +748,11 @@ TEST(Module, ConstructFunctionsAndExternsWithSameAddressMultiple) {
   m.AddExtern(std::move(extern1));
   m.AddExtern(std::move(extern2));
 
-  Module::Function* function = new Module::Function("_xyz", 0xfff0);
+  auto function = std::make_unique<Module::Function>("_xyz", 0xfff0);
   Module::Range range(0xfff0, 0x10);
   function->ranges.push_back(range);
   function->parameter_size = 0;
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -801,11 +786,11 @@ TEST(Module, ConstructFunctionsAndThumbExternsWithSameAddress) {
 
   // The corresponding function from the DWARF debug data have the actual
   // address.
-  Module::Function* function = new Module::Function("_thumb_xyz", 0xfff0);
+  auto function = std::make_unique<Module::Function>("_thumb_xyz", 0xfff0);
   Module::Range range(0xfff0, 0x10);
   function->ranges.push_back(range);
   function->parameter_size = 0;
-  m.AddFunction(function);
+  m.AddFunction(std::move(function));
 
   m.Write(s, ALL_SYMBOL_DATA);
   std::string contents = s.str();
@@ -853,8 +838,7 @@ TEST(Module, InlineOriginsAndWrite) {
   add_inline(outer->child_inlines, dup_inner_origin, 0x1020, 0x10, 25, 1, file);
   add_inline(outer->child_inlines, patched_origin, 0x1030, 0x10, 30, 1,
              nullptr);
-  ASSERT_TRUE(m.AddFunction(function.get()));
-  function.release();
+  ASSERT_TRUE(m.AddFunction(std::move(function)));
 
   ASSERT_TRUE(m.Write(s, ALL_SYMBOL_DATA));
   EXPECT_EQ("MODULE " MODULE_OS " " MODULE_ARCH " " MODULE_ID " " MODULE_NAME
