@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 #include "common/dwarf_line_to_module.h"
@@ -492,9 +493,7 @@ class DwarfCUToModule::GenericDIEHandler: public DIEHandler {
         parent_context_(parent_context),
         offset_(offset),
         declaration_(false),
-        specification_(nullptr),
         no_specification(false),
-        abstract_origin_(nullptr),
         forward_ref_die_offset_(0), specification_offset_(0) { }
 
   // Derived classes' ProcessAttributeUnsigned can defer to this to
@@ -538,8 +537,8 @@ class DwarfCUToModule::GenericDIEHandler: public DIEHandler {
 
   // If this DIE has a DW_AT_specification attribute, this is the
   // Specification structure for the DIE the attribute refers to.
-  // Otherwise, this is NULL.
-  Specification* specification_;
+  // Otherwise, this is std::nullopt.
+  std::optional<Specification> specification_;
 
   // If this DIE has DW_AT_specification with offset smaller than this DIE and
   // we can't find that in the specification map.
@@ -547,8 +546,8 @@ class DwarfCUToModule::GenericDIEHandler: public DIEHandler {
 
   // If this DIE has a DW_AT_abstract_origin attribute, this is the
   // AbstractOrigin structure for the DIE the attribute refers to.
-  // Otherwise, this is NULL.
-  const AbstractOrigin* abstract_origin_;
+  // Otherwise, this is std::nullopt.
+  std::optional<AbstractOrigin> abstract_origin_;
 
   // If this DIE has a DW_AT_specification or DW_AT_abstract_origin and it is a
   // forward reference, no Specification will be available. Track the reference
@@ -599,11 +598,11 @@ void DwarfCUToModule::GenericDIEHandler::ProcessAttributeReference(
       // here, but it's better to leave the real work to our
       // EndAttribute member function, at which point we know we have
       // seen all the DIE's attributes.
-      SpecificationByOffset* specifications =
-          &file_context->file_private_->specifications;
-      SpecificationByOffset::iterator spec = specifications->find(data);
-      if (spec != specifications->end()) {
-        specification_ = &spec->second;
+      const SpecificationByOffset& specifications =
+          file_context->file_private_->specifications;
+      SpecificationByOffset::const_iterator spec = specifications.find(data);
+      if (spec != specifications.end()) {
+        specification_ = spec->second;
       } else if (data > offset_) {
         forward_ref_die_offset_ = data;
       } else {
@@ -617,7 +616,7 @@ void DwarfCUToModule::GenericDIEHandler::ProcessAttributeReference(
           cu_context_->file_context->file_private_->origins;
       AbstractOriginByOffset::const_iterator origin = origins.find(data);
       if (origin != origins.end()) {
-        abstract_origin_ = &(origin->second);
+        abstract_origin_ = origin->second;
       } else if (data > offset_) {
         forward_ref_die_offset_ = data;
       }
@@ -665,17 +664,17 @@ StringView DwarfCUToModule::GenericDIEHandler::ComputeQualifiedName(
   // Use the demangled name, if one is available. Demangled names are
   // preferable to those inferred from the DWARF structure because they
   // include argument types.
-  StringView* qualified_name = nullptr;
+  std::optional<StringView> qualified_name;
   if (!demangled_name_.empty()) {
     // Found it is this DIE.
-    qualified_name = &demangled_name_;
+    qualified_name = demangled_name_;
   } else if (specification_ && !specification_->qualified_name.empty()) {
     // Found it on the specification.
-    qualified_name = &specification_->qualified_name;
+    qualified_name = specification_->qualified_name;
   }
 
-  StringView* unqualified_name = nullptr;
-  StringView* enclosing_name = nullptr;
+  std::optional<StringView> unqualified_name;
+  std::optional<StringView> enclosing_name;
   if (!qualified_name) {
     if (has_qualified_name) {
       // dSYMs built with -gmlt do not include the DW_AT_linkage_name
@@ -689,37 +688,25 @@ StringView DwarfCUToModule::GenericDIEHandler::ComputeQualifiedName(
     // Find the unqualified name. If the DIE has its own DW_AT_name
     // attribute, then use that; otherwise, check the specification.
     if (!name_attribute_.empty()) {
-      unqualified_name = &name_attribute_;
+      unqualified_name = name_attribute_;
     } else if (specification_) {
-      unqualified_name = &specification_->unqualified_name;
+      unqualified_name = specification_->unqualified_name;
     } else if (!raw_name_.empty()) {
-      unqualified_name = &raw_name_;
+      unqualified_name = raw_name_;
     }
 
     // Find the name of the enclosing context. If this DIE has a
     // specification, it's the specification's enclosing context that
     // counts; otherwise, use this DIE's context.
     if (specification_) {
-      enclosing_name = &specification_->enclosing_name;
+      enclosing_name = specification_->enclosing_name;
     } else if (parent_context_) {
-      enclosing_name = &parent_context_->name;
+      enclosing_name = parent_context_->name;
     }
   } else {
     if (has_qualified_name) {
       *has_qualified_name = true;
     }
-  }
-
-  // Prepare the return value before upcoming mutations possibly invalidate the
-  // existing pointers.
-  std::string return_value;
-  if (qualified_name) {
-    return_value = qualified_name->str();
-  } else if (unqualified_name && enclosing_name) {
-    // Combine the enclosing name and unqualified name to produce our
-    // own fully-qualified name.
-    return_value = cu_context_->language->MakeQualifiedName(
-        enclosing_name->str(), unqualified_name->str());
   }
 
   // If this DIE was marked as a declaration, record its names in the
@@ -736,7 +723,18 @@ StringView DwarfCUToModule::GenericDIEHandler::ComputeQualifiedName(
     cu_context_->file_context->file_private_->specifications[offset_] = spec;
   }
 
-  return cu_context_->file_context->module_->AddStringToPool(return_value);
+  if (qualified_name) {
+    // Already interned in Module's string pool.
+    return *qualified_name;
+  }
+  if (unqualified_name && enclosing_name) {
+    // Combine the enclosing name and unqualified name to produce our
+    // own fully-qualified name.
+    return cu_context_->file_context->module_->AddStringToPool(
+        cu_context_->language->MakeQualifiedName(enclosing_name->str(),
+                                                 unqualified_name->str()));
+  }
+  return StringView();
 }
 
 static bool IsEmptyRange(const vector<Module::Range>& ranges) {
