@@ -43,19 +43,19 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "breakpad_googletest_includes.h"
 #include "common/module.h"
 
 using google_breakpad::Module;
-using google_breakpad::StringView;
 using std::stringstream;
 using std::vector;
 using testing::ContainerEq;
 
 static std::unique_ptr<Module::Function> generate_duplicate_function(
-    StringView name) {
+    std::string_view name) {
   const Module::Address DUP_ADDRESS = 0xd35402aac7a7ad5cULL;
   const Module::Address DUP_SIZE = 0x200b26e605f99071ULL;
   const Module::Address DUP_PARAMETER_SIZE = 0xf14ac4fed48c4a99ULL;
@@ -573,7 +573,7 @@ TEST(Module, ConstructFunctionsWithMultipleAddressesAndDuplicates) {
   stringstream s;
   Module m(MODULE_NAME, MODULE_OS, MODULE_ARCH, MODULE_ID, "", true);
 
-  auto add_function = [&](StringView name, Module::Address address) {
+  auto add_function = [&](std::string_view name, Module::Address address) {
     auto function = std::make_unique<Module::Function>(name, address);
     function->ranges.emplace_back(address, 0x10);
     function->parameter_size = 0;

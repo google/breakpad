@@ -48,7 +48,6 @@
 namespace {
 
 using google_breakpad::BufferedStream;
-using google_breakpad::StringView;
 
 class RecordingStreamBuf : public std::streambuf {
  public:
@@ -119,7 +118,6 @@ TEST(BufferedStream, FormattingAndBaseManipulators) {
     out << "Hello";
     out << std::string("std::string");
     out << std::string_view("std::string_view_extra").substr(0, 16);
-    out << StringView("StringView_extra", 10);
     out << 0;
     out << 42;
     out << -17;

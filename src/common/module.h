@@ -46,9 +46,9 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
-#include "common/string_view.h"
 #include "common/symbol_data.h"
 #include "common/unordered.h"
 #include "google_breakpad/common/breakpad_types.h"
@@ -105,7 +105,7 @@ class Module {
 
   // A function.
   struct Function {
-    Function(StringView name_input, const Address& address_input) :
+    Function(std::string_view name_input, const Address& address_input) :
         name(name_input), address(address_input), parameter_size(0) {}
 
     // For sorting by address.  (Not style-guide compliant, but it's
@@ -115,7 +115,7 @@ class Module {
     }
 
     // The function's name.
-    StringView name;
+    std::string_view name;
 
     // The start address and the address ranges covered by the function.
     const Address address;
@@ -140,14 +140,14 @@ class Module {
   };
 
   struct InlineOrigin {
-    explicit InlineOrigin(StringView name) : id(-1), name(name) {}
+    explicit InlineOrigin(std::string_view name) : id(-1), name(name) {}
 
     // A unique id for each InlineOrigin object. INLINE records use the id to
     // refer to its INLINE_ORIGIN record.
     int id;
 
     // The inlined function's name.
-    StringView name;
+    std::string_view name;
   };
 
   // A inlined call site.
@@ -376,7 +376,7 @@ class Module {
   void AssignSourceIds();
 
   // Add an InlineOrigin with NAME to this module and return its index.
-  size_t AddInlineOrigin(StringView name) {
+  size_t AddInlineOrigin(std::string_view name) {
     inline_origins_.emplace_back(name);
     return inline_origins_.size() - 1;
   }
@@ -398,9 +398,9 @@ class Module {
   // is equal to true, in which case each address will remain unchanged.
   bool Write(std::ostream& stream, SymbolData symbol_data, bool preserve_load_address = false);
 
-  // Place the name in the global set of strings. Return a StringView points to
-  // a string inside the pool.
-  StringView AddStringToPool(const std::string& str) {
+  // Place the name in the global set of strings. Return a std::string_view
+  // pointing to a string inside the pool.
+  std::string_view AddStringToPool(const std::string& str) {
     auto result = common_strings_.insert(str);
     return *(result.first);
   }

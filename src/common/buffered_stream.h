@@ -40,8 +40,6 @@
 #include <string_view>
 #include <type_traits>
 
-#include "common/string_view.h"
-
 namespace google_breakpad {
 
 // A lightweight, buffered output adapter for std::ostream that is roughly 3-4x
@@ -87,9 +85,6 @@ class BufferedStream {
   BufferedStream& operator<<(const char* s) { return Append(s); }
   BufferedStream& operator<<(const std::string& s) { return Append(s); }
   BufferedStream& operator<<(std::string_view s) { return Append(s); }
-  BufferedStream& operator<<(StringView s) {
-    return Append({s.data(), s.size()});
-  }
   BufferedStream& operator<<(int v) { return WriteInt(v); }
   BufferedStream& operator<<(unsigned int v) { return WriteInt(v); }
   BufferedStream& operator<<(long v) { return WriteInt(v); }

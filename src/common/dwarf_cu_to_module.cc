@@ -51,10 +51,10 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "common/dwarf_line_to_module.h"
-#include "common/string_view.h"
 #include "common/unordered.h"
 #include "google_breakpad/common/breakpad_types.h"
 
@@ -85,28 +85,28 @@ using std::unique_ptr;
 // we may need if we find a DW_AT_specification link pointing to it.
 struct DwarfCUToModule::Specification {
   // The qualified name that can be found by demangling DW_AT_MIPS_linkage_name.
-  StringView qualified_name;
+  std::string_view qualified_name;
 
   // The name of the enclosing scope, or the empty string if there is none.
-  StringView enclosing_name;
+  std::string_view enclosing_name;
 
   // The name for the specification DIE itself, without any enclosing
   // name components.
-  StringView unqualified_name;
+  std::string_view unqualified_name;
 };
 
 // An abstract origin -- base definition of an inline function.
 struct AbstractOrigin {
-  explicit AbstractOrigin(StringView name) : name(name) {}
+  explicit AbstractOrigin(std::string_view name) : name(name) {}
 
-  StringView name;
+  std::string_view name;
 };
 
 using AbstractOriginByOffset = unordered_map<uint64_t, AbstractOrigin>;
 
 namespace {
 
-constexpr StringView kNameOmitted("<name omitted>");
+constexpr std::string_view kNameOmitted("<name omitted>");
 
 // Resolves DWARF inline call-site targets to Module::InlineOrigin indices in a
 // single streaming pass over a file's .debug_info section.
@@ -126,16 +126,16 @@ constexpr StringView kNameOmitted("<name omitted>");
 //  - `origins_by_offset_` maps only current roots to Module::InlineOrigin
 //    indices. When a previously forward-referenced offset gains an edge, its
 //    entry is migrated (or reconciled) onto the new root.
-//  - Unknown names are passed as empty `StringView`s; entries allocated before
-//    a name is known store `kNameOmitted` and are patched in place once the
-//    name arrives.
+//  - Unknown names are passed as empty `std::string_view`s; entries allocated
+//    before a name is known store `kNameOmitted` and are patched in place once
+//    the name arrives.
 class InlineOriginMap {
  public:
   explicit InlineOriginMap(Module* module) : module_(module) {}
 
   // Returns the Module::InlineOrigin index for the subprogram DIE at `offset`,
   // creating one with `name` (or `kNameOmitted` if empty) if absent.
-  size_t GetOrCreateInlineOrigin(uint64_t offset, StringView name) {
+  size_t GetOrCreateInlineOrigin(uint64_t offset, std::string_view name) {
     return GetOrCreateAtRoot(ResolveRoot(offset), name);
   }
 
@@ -144,7 +144,7 @@ class InlineOriginMap {
   // or 0 if none) and propagating `name` if known.
   void AddSubprogram(uint64_t offset,
                      uint64_t specification_offset,
-                     StringView name) {
+                     std::string_view name) {
     uint64_t root = LinkToParent(offset, specification_offset);
     // Skip empty names: subprograms without a resolved name have nothing to
     // patch and should not allocate unused `kNameOmitted` entries.
@@ -197,8 +197,8 @@ class InlineOriginMap {
     // `new_root` and ensure both entries converge on the same name
     // (Module::Write deduplicates identical names).
     size_t new_index = new_it->second;
-    StringView new_name = module_->GetInlineOrigin(new_index).name;
-    StringView old_name = module_->GetInlineOrigin(old_index).name;
+    std::string_view new_name = module_->GetInlineOrigin(new_index).name;
+    std::string_view old_name = module_->GetInlineOrigin(old_index).name;
     if (new_name != kNameOmitted) {
       PatchNameIfOmitted(old_index, new_name);
     } else if (old_name != kNameOmitted) {
@@ -230,7 +230,7 @@ class InlineOriginMap {
     }
   }
 
-  void PatchNameIfOmitted(size_t index, StringView name) {
+  void PatchNameIfOmitted(size_t index, std::string_view name) {
     if (name.empty() || name == kNameOmitted)
       return;
     Module::InlineOrigin& origin = module_->GetInlineOrigin(index);
@@ -250,7 +250,7 @@ class InlineOriginMap {
     unnamed_aliases_.erase(it);
   }
 
-  size_t GetOrCreateAtRoot(uint64_t root_offset, StringView name) {
+  size_t GetOrCreateAtRoot(uint64_t root_offset, std::string_view name) {
     auto [it, inserted] = origins_by_offset_.try_emplace(root_offset, 0);
     if (!inserted) {
       PatchNameIfOmitted(it->second, name);
@@ -477,7 +477,7 @@ struct DwarfCUToModule::DIEContext {
   // in a C++ compilation unit, the DIEContext's name for the
   // DW_TAG_subprogram DIE would be "Foo::Bar". The DIEContext's
   // name for the DW_TAG_namespace DIE would be "".
-  StringView name;
+  std::string_view name;
 };
 
 // An abstract base class for all the dumper's DIE handlers.
@@ -524,7 +524,7 @@ class DwarfCUToModule::GenericDIEHandler: public DIEHandler {
   //
   // On return, if has_qualified_name is non-NULL, *has_qualified_name is set to
   // true if the DIE includes a fully-qualified name, false otherwise.
-  StringView ComputeQualifiedName(bool* has_qualified_name);
+  std::string_view ComputeQualifiedName(bool* has_qualified_name);
 
   CUContext* cu_context_;
   DIEContext* parent_context_;
@@ -558,16 +558,16 @@ class DwarfCUToModule::GenericDIEHandler: public DIEHandler {
 
   // The value of the DW_AT_name attribute, or the empty string if the
   // DIE has no such attribute.
-  StringView name_attribute_;
+  std::string_view name_attribute_;
 
   // The demangled value of the DW_AT_MIPS_linkage_name attribute, or the empty
   // string if the DIE has no such attribute or its content could not be
   // demangled.
-  StringView demangled_name_;
+  std::string_view demangled_name_;
 
   // The non-demangled value of the DW_AT_MIPS_linkage_name attribute,
   // it its content count not be demangled.
-  StringView raw_name_;
+  std::string_view raw_name_;
 };
 
 void DwarfCUToModule::GenericDIEHandler::ProcessAttributeUnsigned(
@@ -648,7 +648,7 @@ void DwarfCUToModule::GenericDIEHandler::ProcessAttributeString(
           cu_context_->reporter->DemangleError(data);
           // fallthrough
         case Language::kDontDemangle:
-          demangled_name_ = StringView();
+          demangled_name_ = std::string_view();
           raw_name_ = cu_context_->file_context->module_->AddStringToPool(data);
           break;
       }
@@ -658,12 +658,12 @@ void DwarfCUToModule::GenericDIEHandler::ProcessAttributeString(
   }
 }
 
-StringView DwarfCUToModule::GenericDIEHandler::ComputeQualifiedName(
+std::string_view DwarfCUToModule::GenericDIEHandler::ComputeQualifiedName(
     bool* has_qualified_name) {
   // Use the demangled name, if one is available. Demangled names are
   // preferable to those inferred from the DWARF structure because they
   // include argument types.
-  std::optional<StringView> qualified_name;
+  std::optional<std::string_view> qualified_name;
   if (!demangled_name_.empty()) {
     // Found it is this DIE.
     qualified_name = demangled_name_;
@@ -672,8 +672,8 @@ StringView DwarfCUToModule::GenericDIEHandler::ComputeQualifiedName(
     qualified_name = specification_->qualified_name;
   }
 
-  std::optional<StringView> unqualified_name;
-  std::optional<StringView> enclosing_name;
+  std::optional<std::string_view> unqualified_name;
+  std::optional<std::string_view> enclosing_name;
   if (!qualified_name) {
     if (has_qualified_name) {
       // dSYMs built with -gmlt do not include the DW_AT_linkage_name
@@ -730,10 +730,10 @@ StringView DwarfCUToModule::GenericDIEHandler::ComputeQualifiedName(
     // Combine the enclosing name and unqualified name to produce our
     // own fully-qualified name.
     return cu_context_->file_context->module_->AddStringToPool(
-        cu_context_->language->MakeQualifiedName(enclosing_name->str(),
-                                                 unqualified_name->str()));
+        cu_context_->language->MakeQualifiedName(
+            std::string(*enclosing_name), std::string(*unqualified_name)));
   }
-  return StringView();
+  return std::string_view();
 }
 
 static bool IsEmptyRange(const vector<Module::Range>& ranges) {
@@ -799,7 +799,7 @@ class DwarfCUToModule::InlineHandler : public GenericDIEHandler {
  private:
   // The fully-qualified name, as derived from name_attribute_,
   // specification_, parent_context_. Computed in EndAttributes.
-  StringView name_;
+  std::string_view name_;
   uint64_t low_pc_;            // DW_AT_low_pc
   uint64_t high_pc_;           // DW_AT_high_pc
   DwarfForm high_pc_form_;     // DW_AT_high_pc can be length or address.
@@ -986,7 +986,7 @@ class DwarfCUToModule::FuncHandler: public GenericDIEHandler {
  private:
   // The fully-qualified name, as derived from name_attribute_,
   // specification_, parent_context_.  Computed in EndAttributes.
-  StringView name_;
+  std::string_view name_;
   uint64_t low_pc_, high_pc_; // DW_AT_low_pc, DW_AT_high_pc
   DwarfForm high_pc_form_; // DW_AT_high_pc can be length or address.
   DwarfForm ranges_form_; // DW_FORM_sec_offset or DW_FORM_rnglistx
@@ -1128,7 +1128,7 @@ void DwarfCUToModule::FuncHandler::Finish() {
     low_pc_ = ranges.front().address;
     // Malformed DWARF may omit the name, but all Module::Functions must
     // have names.
-    StringView name = name_.empty() ? kNameOmitted : name_;
+    std::string_view name = name_.empty() ? kNameOmitted : name_;
     // Create a Module::Function based on the data we've gathered, and
     // add it to the functions_ list.
     auto func = std::make_unique<Module::Function>(name, low_pc_);
@@ -1243,7 +1243,7 @@ void DwarfCUToModule::WarningReporter::UncoveredFunction(
   UncoveredHeading();
   fprintf(stderr, "    function%s: %s\n",
           IsEmptyRange(function.ranges) ? " (zero-length)" : "",
-          function.name.str().c_str());
+          std::string(function.name).c_str());
 }
 
 void DwarfCUToModule::WarningReporter::UncoveredLine(const Module::Line& line) {

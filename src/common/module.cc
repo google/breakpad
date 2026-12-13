@@ -36,7 +36,6 @@
 
 #include "common/module.h"
 #include "common/buffered_stream.h"
-#include "common/string_view.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -46,6 +45,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 namespace google_breakpad {
@@ -127,7 +127,7 @@ bool Module::AddFunction(std::unique_ptr<Function> function) {
       // Don't mark multiple in this case.
       if (name_mismatch &&
           (function->name == "<name omitted>" ||
-           found_ext->name.find(function->name.str()) != std::string::npos)) {
+           found_ext->name.find(function->name) != std::string::npos)) {
         is_multiple_based_on_name = false;
       } else {
         is_multiple_based_on_name = name_mismatch;
