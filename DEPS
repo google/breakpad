@@ -47,5 +47,5 @@ deps = {
   # Linux syscall support.
   "src/src/third_party/lss":
     "https://chromium.googlesource.com/linux-syscall-support/" +
-      "@b4205548fe543c342787e15901f3bc7fad83bbb2",
+      "@0a698fc8d8e1d0000600e6bf06dbc13b9517d769",
 }
