@@ -82,7 +82,7 @@ struct AttrForm {
   uint64_t value_;
 };
 using AttributeList = std::vector<AttrForm>;
-using AttributeIterator = AttributeList::iterator ;
+using AttributeIterator = AttributeList::iterator;
 using ConstAttributeIterator = AttributeList::const_iterator;
 
 struct LineInfoHeader {
