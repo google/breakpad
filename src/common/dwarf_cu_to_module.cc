@@ -52,10 +52,10 @@
 #include <numeric>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 #include "common/dwarf_line_to_module.h"
-#include "common/unordered.h"
 #include "google_breakpad/common/breakpad_types.h"
 
 namespace google_breakpad {
@@ -102,7 +102,7 @@ struct AbstractOrigin {
   std::string_view name;
 };
 
-using AbstractOriginByOffset = unordered_map<uint64_t, AbstractOrigin>;
+using AbstractOriginByOffset = std::unordered_map<uint64_t, AbstractOrigin>;
 
 namespace {
 
@@ -264,16 +264,16 @@ class InlineOriginMap {
   Module* module_;
 
   // Maps each current root DIE offset to its Module::InlineOrigin index.
-  unordered_map<uint64_t, size_t> origins_by_offset_;
+  std::unordered_map<uint64_t, size_t> origins_by_offset_;
 
   // Acyclic edges mapping a DW_TAG_subprogram DIE offset toward its
   // DW_AT_specification or DW_AT_abstract_origin root. Absent keys are roots.
-  unordered_map<uint64_t, uint64_t> references_;
+  std::unordered_map<uint64_t, uint64_t> references_;
 
   // Maps a surviving root's Module::InlineOrigin index to any displaced
   // `kNameOmitted` Module::InlineOrigin indices waiting for that root to
   // receive a real name in a later call to PatchNameIfOmitted().
-  unordered_map<size_t, vector<size_t>> unnamed_aliases_;
+  std::unordered_map<size_t, vector<size_t>> unnamed_aliases_;
 };
 
 // A Module::Function parsed in the current CU that is waiting for
@@ -302,7 +302,7 @@ struct DwarfCUToModule::FilePrivate {
 
   // Keep a list of forward references from DW_AT_abstract_origin and
   // DW_AT_specification attributes so names can be fixed up.
-  unordered_map<uint64_t, Module::Function*> forward_ref_die_to_func;
+  std::unordered_map<uint64_t, Module::Function*> forward_ref_die_to_func;
 
   InlineOriginMap inline_origin_map;
 };

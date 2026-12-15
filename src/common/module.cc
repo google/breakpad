@@ -47,6 +47,7 @@
 #include <iostream>
 #include <memory>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace google_breakpad {
@@ -300,7 +301,7 @@ vector<Module::InlineOrigin*> Module::CreateInlineOrigins() {
   for (const std::unique_ptr<Function>& func : functions_)
     Module::Inline::InlineDFS(func->inlines, mark_origin);
 
-  unordered_map<std::string_view, InlineOrigin*> origins_by_name;
+  std::unordered_map<std::string_view, InlineOrigin*> origins_by_name;
   vector<std::pair<InlineOrigin*, InlineOrigin*>> duplicates;
   for (InlineOrigin& origin : inline_origins_) {
     if (origin.id != 0)

@@ -47,10 +47,11 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "common/symbol_data.h"
-#include "common/unordered.h"
 #include "google_breakpad/common/breakpad_types.h"
 
 namespace google_breakpad {
@@ -439,10 +440,10 @@ class Module {
 
   // The keys refer to the associated File::name, so the values must be stored
   // as std::unique_ptr.
-  unordered_map<std::string_view, std::unique_ptr<File>> files_;
+  std::unordered_map<std::string_view, std::unique_ptr<File>> files_;
   FunctionSet functions_;
   // Used to quickly look up the first function added at a particular address.
-  unordered_map<Address, Function*> function_addresses_;
+  std::unordered_map<Address, Function*> function_addresses_;
 
   // The module owns all the call frame info entries that have been
   // added to it.
@@ -452,7 +453,7 @@ class Module {
   // destroying the module frees the Externs these point to.
   ExternSet externs_;
 
-  unordered_set<std::string> common_strings_;
+  std::unordered_set<std::string> common_strings_;
 
   // All InlineOrigin entries created for this module. Module::Inline
   // references entries by index so the vector can grow freely without
